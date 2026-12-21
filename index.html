@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0f766e">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Créditos</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1c2430;--mut:#6b7686;--acc:#0f766e;--bad:#b42318;--ok:#067647;--line:#e3e7ec}
+  *{box-sizing:border-box} body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+  header{background:var(--acc);color:#fff;padding:10px 14px;display:flex;justify-content:space-between;align-items:center}
+  nav{display:flex;gap:4px;padding:8px 10px;overflow-x:auto;background:#fff;border-bottom:1px solid var(--line)}
+  nav button{border:0;background:none;padding:8px 12px;border-radius:8px;font-size:15px;color:var(--mut);cursor:pointer;white-space:nowrap}
+  nav button.on{background:var(--acc);color:#fff}
+  main{padding:12px;max-width:1000px;margin:auto}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .kpi{margin:0}.kpi b{display:block;font-size:20px;margin-top:2px}.kpi span{color:var(--mut);font-size:13px}
+  table{width:100%;border-collapse:collapse} th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
+  th{color:var(--mut);font-weight:600} td.n,th.n{text-align:right}
+  .wrap{overflow-x:auto}
+  input,select,textarea{width:100%;padding:9px;border:1px solid var(--line);border-radius:8px;font:inherit;margin:3px 0 8px}
+  button.p{background:var(--acc);color:#fff;border:0;padding:10px 14px;border-radius:8px;font:inherit;cursor:pointer}
+  button.l{background:none;border:0;color:var(--acc);cursor:pointer;font:inherit;padding:0;text-align:left}
+  .bad{color:var(--bad)} .ok{color:var(--ok)} .msg{color:var(--bad);min-height:1.2em} .mut{color:var(--mut);font-size:13px}
+  .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0 10px}
+  #login{max-width:340px;margin:12vh auto}
+</style>
+</head>
+<body>
+<div id="login" class="card" hidden>
+  <h2>Créditos</h2>
+  <input id="em" type="email" placeholder="Correo" autocomplete="username">
+  <input id="pw" type="password" placeholder="Contraseña" autocomplete="current-password">
+  <div id="mfaBox" hidden><input id="code" inputmode="numeric" placeholder="Código 2FA (6 dígitos)"></div>
+  <button class="p" id="go">Entrar</button>
+  <p class="msg" id="lmsg"></p>
+</div>
+
+<div id="app" hidden>
+  <header><b>Créditos</b><button class="l" style="color:#fff" id="out">Salir</button></header>
+  <nav id="tabs">
+    <button data-t="dash" class="on">Resumen</button><button data-t="pre">Préstamos</button>
+    <button data-t="cli">Clientes</button><button data-t="pag">Movimientos</button><button data-t="new">+ Nuevo</button><button data-t="sec">Seguridad</button>
+  </nav>
+  <main id="view"></main>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+// ====== CONFIG: paste your values from Supabase > Project Settings > API ======
+const SUPABASE_URL = "https://zeetfnjbfkadpyoxpnqr.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_n8tzT3AwY1_El0Dv9ebVgQ_2r4H8siL";   // anon/public key ONLY, never the service_role key
+// ==============================================================================
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const $ = s => document.querySelector(s);
+const money = n => Number(n||0).toLocaleString('es-MX',{style:'currency',currency:'MXN'});
+const today = () => new Date().toISOString().slice(0,10);
+const sum = (a,k) => a.reduce((s,x)=>s+ +x[k],0);
+const el = (tag, props={}, kids=[]) => { const e=document.createElement(tag);
+  for (const [k,v] of Object.entries(props)) k==='text'?e.textContent=v:k==='class'?e.className=v:e.setAttribute(k,v);
+  [].concat(kids).forEach(c=>e.append(c)); return e; };
+let tab='dash', cache={pre:[],cli:[],pag:[]}, detail=null;
+
+// PostgREST returns at most 1000 rows per request, so read in pages
+async function fetchAll(build){
+  let out=[], from=0;
+  for(;;){
+    const {data,error}=await build().range(from,from+999);
+    if(error) throw error;
+    out=out.concat(data); if(data.length<1000) return out; from+=1000;
+  }
+}
+
+async function init(){
+  const {data:{session}} = await sb.auth.getSession();
+  session ? start() : ($('#login').hidden=false);
+}
+$('#go').onclick = async () => {
+  $('#lmsg').textContent='';
+  const {error} = await sb.auth.signInWithPassword({email:$('#em').value.trim(),password:$('#pw').value});
+  if (error) return $('#lmsg').textContent='Datos incorrectos';
+  const {data:f} = await sb.auth.mfa.listFactors();
+  const totp = (f?.totp||[]).find(x=>x.status==='verified');
+  if (totp){
+    if (!$('#code').value){ $('#mfaBox').hidden=false; return $('#lmsg').textContent='Escribe tu código 2FA y pulsa Entrar'; }
+    const ch = await sb.auth.mfa.challenge({factorId:totp.id});
+    const v = await sb.auth.mfa.verify({factorId:totp.id,challengeId:ch.data.id,code:$('#code').value.trim()});
+    if (v.error) return $('#lmsg').textContent='Código 2FA incorrecto';
+  }
+  start();
+};
+$('#out').onclick = async()=>{ await sb.auth.signOut(); location.reload(); };
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#tabs button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); tab=b.dataset.t; detail=null; render(); });
+
+async function start(){ $('#login').hidden=true; $('#app').hidden=false; await load(); render(); }
+async function load(){
+  try{
+    const [pre,cli,pag] = await Promise.all([
+      fetchAll(()=>sb.from('v_prestamos').select('*').order('fecha',{ascending:false}).order('id',{ascending:false})),
+      fetchAll(()=>sb.from('v_clientes').select('*').order('nombre').order('id')),
+      fetchAll(()=>sb.from('pagos').select('*').order('fecha',{ascending:false}).order('id',{ascending:false}))]);
+    cache={pre,cli,pag};
+  }catch(e){ alert('Error al cargar: '+e.message); }
+}
+function table(cols, rows){
+  const t=el('table'), h=el('tr');
+  cols.forEach(c=>h.append(el('th',{text:c.h,class:c.n?'n':''}))); t.append(el('thead',{},h));
+  const b=el('tbody'); rows.forEach(r=>{const tr=el('tr');
+    cols.forEach(c=>{ const td=el('td',{class:(c.n?'n ':'')+(c.cls?c.cls(r):'')});
+      if(c.link){ const a=el('button',{class:'l',text:c.f(r)}); a.onclick=()=>c.link(r); td.append(a);} else td.textContent=c.f(r); tr.append(td); });
+    b.append(tr);});
+  t.append(b); return el('div',{class:'wrap'},t);
+}
+function search(ph,fn){ const i=el('input',{placeholder:ph}); i.oninput=()=>fn(i.value.toLowerCase()); return i; }
+const cliName = id => (cache.cli.find(c=>c.id===id)||{}).nombre||'';
+const loanById = id => cache.pre.find(p=>p.id===id)||{};
+const movRow = r => ({fecha:r.fecha, cliente:loanById(r.prestamo_id).cliente||'', tr:loanById(r.prestamo_id).transaccion||'', imp:+r.importe});
+const movCols = [
+  {h:'Fecha',f:r=>r.fecha},{h:'Cliente',f:r=>movRow(r).cliente},{h:'Préstamo',f:r=>movRow(r).tr},
+  {h:'Tipo',f:r=>r.importe>0?'Cobro':'Desembolso extra'},
+  {h:'Importe',n:1,f:r=>money(Math.abs(r.importe)),cls:r=>r.importe<0?'bad':'ok'}];
+
+function render(){
+  const v=$('#view'); v.replaceChildren();
+  if (detail) return renderClient(v);
+  if (tab==='dash'){
+    const k=[['Desembolsado total',sum(cache.pre,'desembolsado')],['Cobrado total',sum(cache.pre,'cobrado')],
+             ['Neto (cobrado − desembolsado)',sum(cache.pre,'neto')],['Por recuperar',sum(cache.pre,'por_recuperar')]];
+    const g=el('div',{class:'kpis'}); k.forEach(([l,m])=>g.append(el('div',{class:'card kpi'},[el('span',{text:l}),el('b',{text:money(m)})])));
+    v.append(g);
+    const open=cache.pre.filter(x=>x.por_recuperar>0).sort((a,b)=>b.por_recuperar-a.por_recuperar);
+    v.append(el('div',{class:'card'},[el('b',{text:`Préstamos por recuperar (${open.length})`}),
+      table([{h:'Cliente',f:r=>r.cliente},{h:'Préstamo',f:r=>r.transaccion},{h:'Último cobro',f:r=>r.ultimo_cobro||'nunca'},
+             {h:'Por recuperar',n:1,f:r=>money(r.por_recuperar),cls:()=>'bad'}],open),
+      el('p',{class:'mut',text:'"Por recuperar" = desembolsado − cobrado. Los cobros incluyen intereses, así que es una cifra de efectivo, no de capital puro.'})]));
+  }
+  if (tab==='pre'){
+    const box=el('div'); const draw=q=>{ box.replaceChildren(table([
+      {h:'Cliente',f:r=>r.cliente,link:r=>{detail=r.cliente_id;render();}},{h:'Fecha',f:r=>r.fecha},{h:'Desembolsado',n:1,f:r=>money(r.desembolsado)},
+      {h:'Cobrado',n:1,f:r=>money(r.cobrado)},{h:'Por recuperar',n:1,f:r=>money(r.por_recuperar),cls:r=>r.por_recuperar>0?'bad':''},{h:'Estado',f:r=>r.estado}],
+      cache.pre.filter(r=>r.cliente.toLowerCase().includes(q)))); };
+    v.append(el('div',{class:'card'},[search('Buscar cliente…',draw),box])); draw('');
+  }
+  if (tab==='cli'){
+    const box=el('div'); const draw=q=>{ box.replaceChildren(table([
+      {h:'Cliente',f:r=>r.nombre,link:r=>{detail=r.id;render();}},{h:'Préstamos',n:1,f:r=>r.prestamos},
+      {h:'Neto',n:1,f:r=>money(r.neto),cls:r=>r.neto<0?'bad':'ok'},{h:'Por recuperar',n:1,f:r=>money(r.por_recuperar),cls:r=>r.por_recuperar>0?'bad':''},
+      {h:'Último cobro',f:r=>r.ultimo_cobro||''}],
+      cache.cli.filter(r=>r.nombre.toLowerCase().includes(q)))); };
+    v.append(el('div',{class:'card'},[search('Buscar cliente…',draw),box])); draw('');
+  }
+  if (tab==='pag'){
+    const box=el('div'); const draw=q=>{ box.replaceChildren(table(movCols,
+      cache.pag.filter(r=>(movRow(r).cliente+movRow(r).tr).toLowerCase().includes(q)).slice(0,300))); };
+    v.append(el('div',{class:'card'},[search('Buscar cliente o préstamo…',draw),box,el('p',{class:'mut',text:'Se muestran los 300 más recientes que coinciden con la búsqueda.'})])); draw('');
+  }
+  if (tab==='new') renderForms(v);
+  if (tab==='sec') renderSec(v);
+}
+function renderClient(v){
+  const c=cache.cli.find(x=>x.id===detail)||{}; const back=el('button',{class:'l',text:'← Volver'}); back.onclick=()=>{detail=null;render();};
+  v.append(back, el('h2',{text:c.nombre||''}));
+  const g=el('div',{class:'kpis'}); [['Desembolsado',c.desembolsado],['Cobrado',c.cobrado],['Neto',c.neto],['Por recuperar',c.por_recuperar]]
+    .forEach(([l,m])=>g.append(el('div',{class:'card kpi'},[el('span',{text:l}),el('b',{text:money(m)})]))); v.append(g);
+  const loans=cache.pre.filter(p=>p.cliente_id===detail);
+  v.append(el('div',{class:'card'},[el('b',{text:'Préstamos'}),table([{h:'Fecha',f:r=>r.fecha},{h:'Préstamo',f:r=>r.transaccion},
+    {h:'Desembolsado',n:1,f:r=>money(r.desembolsado)},{h:'Cobrado',n:1,f:r=>money(r.cobrado)},
+    {h:'Por recuperar',n:1,f:r=>money(r.por_recuperar),cls:r=>r.por_recuperar>0?'bad':''}],loans)]));
+  const ids=new Set(loans.map(l=>l.id));
+  v.append(el('div',{class:'card'},[el('b',{text:'Movimientos'}),table(movCols,cache.pag.filter(p=>ids.has(p.prestamo_id)))]));
+}
+async function renderSec(v){
+  const box=el('div',{class:'card'}); v.append(box);
+  box.append(el('b',{text:'Verificación en dos pasos (2FA)'}));
+  const {data:f}=await sb.auth.mfa.listFactors();
+  if((f?.totp||[]).some(x=>x.status==='verified')){
+    box.append(el('p',{class:'ok',text:'✔ Activa. Al entrar se pedirá el código de tu app autenticadora.'})); return; }
+  box.append(el('p',{text:'Aún no está activa. Necesitas una app autenticadora (Google Authenticator, Microsoft Authenticator, Authy…).'}));
+  const msg=el('p',{class:'msg'}), b=el('button',{class:'p',text:'Activar 2FA'}); box.append(b,msg);
+  b.onclick=async()=>{
+    msg.textContent='';
+    for(const x of (f?.all||[])) if(x.status!=='verified') await sb.auth.mfa.unenroll({factorId:x.id});
+    const {data,error}=await sb.auth.mfa.enroll({factorType:'totp',friendlyName:'Creditos '+Date.now()});
+    if(error) return msg.textContent=error.message;
+    b.hidden=true;
+    const code=el('input',{placeholder:'Código de 6 dígitos',inputmode:'numeric'}), ver=el('button',{class:'p',text:'Confirmar'});
+    box.append(el('p',{text:'1. Escanea este código QR con tu app autenticadora.'}),
+      el('img',{src:data.totp.qr_code,alt:'QR 2FA',width:'200',height:'200'}),
+      el('p',{class:'mut',text:'¿No puedes escanear? Clave manual: '+data.totp.secret}),
+      el('p',{text:'2. Escribe el código de 6 dígitos que muestra la app.'}),code,ver);
+    ver.onclick=async()=>{
+      const ch=await sb.auth.mfa.challenge({factorId:data.id}); if(ch.error) return msg.textContent=ch.error.message;
+      const r=await sb.auth.mfa.verify({factorId:data.id,challengeId:ch.data.id,code:code.value.trim()});
+      if(r.error) return msg.textContent='Código incorrecto, inténtalo de nuevo';
+      v.replaceChildren(); renderSec(v); };
+  };
+}
+function field(label,id,type='text',extra={}){ return el('label',{text:label},el('input',{id,type,...extra})); }
+function saveBtn(label,msg,fn){ const b=el('button',{class:'p',text:label}); b.onclick=async()=>{ msg.className='msg'; msg.textContent='';
+  const err=await fn(); if(err){msg.textContent=err;} else {msg.className='ok'; msg.textContent='✔ Guardado'; await load();} }; return b; }
+function renderForms(v){
+  // Movement on an existing loan
+  const loanSel=el('select',{id:'f_loan'}); [...cache.pre].sort((a,b)=>a.cliente.localeCompare(b.cliente)||b.fecha.localeCompare(a.fecha)).forEach(r=>
+    loanSel.append(el('option',{value:r.id,text:`${r.cliente} · ${r.transaccion} · por recuperar ${money(r.por_recuperar)}`})));
+  const typeSel=el('select',{id:'f_pt'},[el('option',{value:'cobro',text:'Cobro (pago recibido)'}),el('option',{value:'extra',text:'Desembolso extra (préstamo adicional)'})]);
+  const m1=el('p',{class:'msg'});
+  v.append(el('div',{class:'card'},[el('b',{text:'Registrar movimiento'}),el('label',{text:'Préstamo'},loanSel),el('label',{text:'Tipo'},typeSel),
+    el('div',{class:'row'},[field('Fecha','f_pf','date'),field('Importe','f_pi','number',{step:'0.01',inputmode:'decimal'})]),
+    saveBtn('Guardar',m1,async()=>{ const imp=parseFloat($('#f_pi').value); if(!imp||imp<=0) return 'Importe inválido';
+      const {error}=await sb.from('pagos').insert({prestamo_id:+loanSel.value,fecha:$('#f_pf').value||today(),importe:typeSel.value==='extra'?-imp:imp});
+      return error&&error.message; }),m1]));
+  $('#f_pf').value=today();
+  // Client
+  const m2=el('p',{class:'msg'});
+  v.append(el('div',{class:'card'},[el('b',{text:'Nuevo cliente'}),el('div',{class:'row'},[field('Nombre','f_cn'),field('Teléfono','f_ct','tel')]),
+    saveBtn('Guardar cliente',m2,async()=>{ if(!$('#f_cn').value.trim()) return 'Falta el nombre';
+      const {error}=await sb.from('clientes').insert({nombre:$('#f_cn').value.trim(),telefono:$('#f_ct').value||null});
+      return error&&error.message; }),m2]));
+  // Loan
+  const cliSel=el('select',{id:'f_lc'}); [...cache.cli].forEach(c=>cliSel.append(el('option',{value:c.id,text:c.nombre})));
+  const m3=el('p',{class:'msg'});
+  v.append(el('div',{class:'card'},[el('b',{text:'Nuevo préstamo'}),el('label',{text:'Cliente'},cliSel),
+    el('div',{class:'row'},[field('Fecha','f_lf','date'),field('Importe','f_li','number',{step:'0.01',inputmode:'decimal'}),field('TIA','f_lt','number',{step:'0.0001'})]),
+    saveBtn('Guardar préstamo',m3,async()=>{ const imp=parseFloat($('#f_li').value); if(!imp||imp<=0) return 'Importe inválido';
+      const {error}=await sb.from('prestamos').insert({cliente_id:+cliSel.value,fecha:$('#f_lf').value||today(),importe:imp,tia:parseFloat($('#f_lt').value)||null});
+      return error&&error.message; }),m3]));
+}
+init();
+</script>
+</body>
+</html>
