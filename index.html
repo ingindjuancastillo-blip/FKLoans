@@ -24,6 +24,7 @@
   button.p{background:var(--acc);color:#fff;border:0;padding:10px 14px;border-radius:8px;font:inherit;cursor:pointer}
   button.l{background:none;border:0;color:var(--acc);cursor:pointer;font:inherit;padding:0;text-align:left}
   .bad{color:var(--bad)} .ok{color:var(--ok)} .msg{color:var(--bad);min-height:1.2em} .mut{color:var(--mut);font-size:13px}
+  label{display:block;margin-top:8px;color:var(--mut);font-size:13px}
   .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0 10px}
   #login{max-width:340px;margin:12vh auto}
 </style>
@@ -42,7 +43,7 @@
   <header><b>Créditos</b><button class="l" style="color:#fff" id="out">Salir</button></header>
   <nav id="tabs">
     <button data-t="dash" class="on">Resumen</button><button data-t="pre">Préstamos</button>
-    <button data-t="cli">Clientes</button><button data-t="pag">Movimientos</button><button data-t="new">+ Nuevo</button><button data-t="sec">Seguridad</button>
+    <button data-t="cli">Clientes</button><button data-t="pag">Movimientos</button><button data-t="new">+ Nuevo</button><button data-t="int">Intereses</button><button data-t="sec">Seguridad</button>
   </nav>
   <main id="view"></main>
 </div>
@@ -50,8 +51,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 // ====== CONFIG: paste your values from Supabase > Project Settings > API ======
-const SUPABASE_URL = "https://zeetfnjbfkadpyoxpnqr.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_n8tzT3AwY1_El0Dv9ebVgQ_2r4H8siL";   // anon/public key ONLY, never the service_role key
+const SUPABASE_URL = "https://YOUR-PROJECT.supabase.co";
+const SUPABASE_ANON_KEY = "YOUR-ANON-PUBLIC-KEY";   // anon/public key ONLY, never the service_role key
 // ==============================================================================
 
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -159,6 +160,7 @@ function render(){
     v.append(el('div',{class:'card'},[search('Buscar cliente o préstamo…',draw),box,el('p',{class:'mut',text:'Se muestran los 300 más recientes que coinciden con la búsqueda.'})])); draw('');
   }
   if (tab==='new') renderForms(v);
+  if (tab==='int') renderInt(v);
   if (tab==='sec') renderSec(v);
 }
 function renderClient(v){
@@ -198,6 +200,99 @@ async function renderSec(v){
       if(r.error) return msg.textContent='Código incorrecto, inténtalo de nuevo';
       v.replaceChildren(); renderSec(v); };
   };
+}
+// ===== Interest ledger: TIA = annual rate, 360-day year, daily simple interest on capital owed.
+// Each payment covers accrued interest first, then capital. Interest never goes negative:
+// anything paid beyond what is owed becomes "saldo a favor" (credit), which offsets later extra loans on the same loan.
+const BASIS=360, r2=n=>Math.round(n*100)/100;
+const dayDiff=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/86400000);
+function calcLoan(loan,asof){
+  const all=cache.pag.filter(p=>p.prestamo_id===loan.id);
+  const extraAll=all.filter(p=>p.importe<0).reduce((s,p)=>s-p.importe,0);
+  let cap=r2(+loan.desembolsado-extraAll), intr=0, favor=0, last=loan.fecha; const tia=Math.max(+loan.tia||0,0);
+  const rows=[{fecha:loan.fecha,concepto:'Préstamo inicial',dias:0,interes:0,mov:cap,cap,intr:0,favor:0,saldo:cap}];
+  if(asof<loan.fecha) return {rows,cap:0,intr:0,favor:0,saldo:0,tia,early:true};
+  const movs=all.filter(p=>p.fecha<=asof).sort((a,b)=>a.fecha.localeCompare(b.fecha)||a.id-b.id);
+  for(const m of movs){
+    const dias=Math.max(0,dayDiff(last,m.fecha)), i=r2(cap*tia/BASIS*dias); intr=r2(intr+i); if(m.fecha>last) last=m.fecha;
+    if(m.importe<0){ const add=-m.importe, use=Math.min(favor,add); favor=r2(favor-use); cap=r2(cap+add-use);
+      rows.push({fecha:m.fecha,concepto:'Desembolso extra',dias,interes:i,mov:add,cap,intr,favor,saldo:r2(cap+intr)}); }
+    else { const pi=Math.min(m.importe,intr); intr=r2(intr-pi); const rest=r2(m.importe-pi), pc=Math.min(rest,cap);
+      cap=r2(cap-pc); favor=r2(favor+rest-pc);
+      rows.push({fecha:m.fecha,concepto:m.fecha<loan.fecha?'Pago (antes del préstamo)':'Pago',dias,interes:i,mov:-m.importe,cap,intr,favor,saldo:r2(cap+intr)}); }
+  }
+  const dias=dayDiff(last,asof), i=r2(cap*tia/BASIS*dias); intr=r2(intr+i);
+  rows.push({fecha:asof,concepto:'Interés a la fecha',dias,interes:i,mov:0,cap,intr,favor,saldo:r2(cap+intr)});
+  return {rows,cap,intr,favor,saldo:r2(cap+intr),tia};
+}
+const ledgerCols=[{h:'Fecha',f:r=>r.fecha},{h:'Concepto',f:r=>r.concepto},{h:'Días',n:1,f:r=>r.dias},
+  {h:'Interés del periodo',n:1,f:r=>money(r.interes)},{h:'Movimiento',n:1,f:r=>r.mov?money(r.mov):'',cls:r=>r.mov<0?'ok':''},
+  {h:'Capital',n:1,f:r=>money(r.cap)},{h:'Interés pendiente',n:1,f:r=>money(r.intr)},{h:'Saldo adeudado',n:1,f:r=>money(r.saldo)},
+  {h:'A favor del cliente',n:1,f:r=>r.favor?money(r.favor):'',cls:()=>'ok'}];
+
+// Export the detail as a PNG drawn on a canvas (no external libraries)
+function exportPng(loan,c,asof){
+  const cols=[{h:'Fecha',w:110,f:r=>r.fecha},{h:'Concepto',w:170,f:r=>r.concepto},{h:'Días',w:60,n:1,f:r=>String(r.dias)},
+    {h:'Interés del periodo',w:150,n:1,f:r=>money(r.interes)},{h:'Movimiento',w:130,n:1,f:r=>r.mov?money(r.mov):''},
+    {h:'Capital',w:120,n:1,f:r=>money(r.cap)},{h:'Interés pendiente',w:140,n:1,f:r=>money(r.intr)},
+    {h:'Saldo adeudado',w:140,n:1,f:r=>money(r.saldo),b:1},{h:'A favor',w:110,n:1,f:r=>r.favor?money(r.favor):''}];
+  const P=28, RH=32, W=cols.reduce((s,k)=>s+k.w,0)+P*2, H=P*2+120+RH*(c.rows.length+1)+40, S=2;
+  const cv=document.createElement('canvas'); cv.width=W*S; cv.height=H*S; const g=cv.getContext('2d'); g.scale(S,S);
+  const F='system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+  g.fillStyle='#fff'; g.fillRect(0,0,W,H);
+  g.fillStyle='#0f766e'; g.fillRect(0,0,W,8);
+  g.fillStyle='#1c2430'; g.font='bold 24px '+F; g.textBaseline='alphabetic'; g.fillText('Estado de cuenta',P,P+24);
+  g.font='16px '+F; g.fillStyle='#1c2430'; g.fillText(`${cliName(loan.cliente_id)}  ·  Préstamo ${loan.transaccion}`,P,P+54);
+  g.fillStyle='#6b7686'; g.font='14px '+F;
+  g.fillText(`Calculado al ${asof}`,P,P+78);
+  g.font='bold 16px '+F; g.fillStyle='#1c2430';
+  g.fillText(`Capital ${money(c.cap)}   +   Interés pendiente ${money(c.intr)}   =   Saldo adeudado ${money(c.saldo)}`+(c.favor>0?`   ·   A favor del cliente ${money(c.favor)}`:''),P,P+104);
+  let y=P+120; g.fillStyle='#0f766e'; g.fillRect(P,y,W-P*2,RH);
+  const cell=(t,x,w,right)=>{ g.textAlign=right?'right':'left'; g.fillText(t,right?x+w-10:x+10,y+RH/2+5); };
+  let x=P; g.fillStyle='#fff'; g.font='bold 13px '+F; cols.forEach(k=>{cell(k.h,x,k.w,k.n); x+=k.w;});
+  c.rows.forEach((r,idx)=>{ y+=RH; if(idx%2){ g.fillStyle='#f6f7f9'; g.fillRect(P,y,W-P*2,RH); }
+    x=P; cols.forEach(k=>{ g.font=(k.b||idx===c.rows.length-1?'bold ':'')+'14px '+F;
+      g.fillStyle=(k.h==='Movimiento'&&r.mov<0)||k.h==='A favor'?'#067647':'#1c2430'; cell(k.f(r),x,k.w,k.n); x+=k.w; }); });
+  g.strokeStyle='#e3e7ec'; g.strokeRect(P,P+120,W-P*2,RH*(c.rows.length+1));
+  g.textAlign='left'; g.fillStyle='#6b7686'; g.font='12px '+F;
+  g.fillText('Cada pago cubre primero el interés acumulado y el resto reduce capital. Lo pagado de más queda como saldo a favor; el interés nunca es negativo.',P,H-18);
+  cv.toBlob(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=`estado-cuenta-${loan.transaccion}-${asof}.png`;
+    document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); },'image/png');
+}
+let intSel={cli:null,loan:null}, intAsof=today();
+function renderInt(v){
+  const dl=el('datalist',{id:'dl'}); cache.cli.forEach(c=>dl.append(el('option',{value:c.nombre})));
+  cache.pre.forEach(p=>dl.append(el('option',{value:p.transaccion,label:p.cliente})));
+  const inp=el('input',{list:'dl',placeholder:'Escribe un nombre o una transacción (ej. 43095-19-297)'});
+  const dt=el('input',{type:'date'}); dt.value=intAsof;
+  const out=el('div');
+  v.append(el('div',{class:'card'},[el('b',{text:'Intereses y saldo adeudado'}),dl,
+    el('label',{text:'Cliente o transacción'},inp),el('label',{text:'Calcular hasta'},dt),
+    el('p',{class:'mut',text:'TIA = tasa anual, año de 360 días, interés simple diario sobre el capital. Cada pago cubre primero el interés acumulado y el resto reduce capital. Lo pagado de más queda como saldo a favor (el interés nunca es negativo).'})]),out);
+  const draw=()=>{
+    out.replaceChildren(); if(!intSel.cli) return;
+    const loans=cache.pre.filter(p=>p.cliente_id===intSel.cli).sort((a,b)=>b.fecha.localeCompare(a.fecha)||b.id-a.id);
+    const calc=loans.map(l=>({l,c:calcLoan(l,intAsof)}));
+    if(!intSel.loan||!loans.some(l=>l.id===intSel.loan)) intSel.loan=loans[0]&&loans[0].id;
+    const g=el('div',{class:'kpis'});
+    [['Cliente',cliName(intSel.cli)],['Saldo por cobrar',money(calc.reduce((s,x)=>s+x.c.saldo,0))],
+     ['A favor del cliente (pagos de más)',money(calc.reduce((s,x)=>s+x.c.favor,0))]]
+      .forEach(([l,m])=>g.append(el('div',{class:'card kpi'},[el('span',{text:l}),el('b',{text:m,style:'font-size:17px'})])));
+    out.append(g);
+    out.append(el('div',{class:'card'},[el('b',{text:'Préstamos (toca uno para ver su detalle)'}),table([
+      {h:'Préstamo',f:r=>r.l.transaccion,link:r=>{intSel.loan=r.l.id;draw();}},{h:'Fecha',f:r=>r.l.fecha},
+      {h:'TIA',n:1,f:r=>(r.c.tia*100).toFixed(0)+'%'},{h:'Capital',n:1,f:r=>money(r.c.cap)},{h:'Interés pend.',n:1,f:r=>money(r.c.intr)},
+      {h:'Saldo',n:1,f:r=>money(r.c.saldo),cls:r=>r.c.saldo>1?'bad':''},{h:'A favor',n:1,f:r=>r.c.favor?money(r.c.favor):'',cls:()=>'ok'},
+      {h:'Estado',f:r=>r.c.saldo>1?'con saldo':r.c.favor>1?'a favor del cliente':'saldado'}],calc)]));
+    const sel=calc.find(x=>x.l.id===intSel.loan);
+    if(sel){ const dlb=el('button',{class:'p',text:'Descargar PNG'}); dlb.onclick=()=>exportPng(sel.l,sel.c,intAsof);
+      out.append(el('div',{class:'card'},[el('div',{style:'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap'},
+        [el('b',{text:`Detalle ${sel.l.transaccion} · TIA ${(sel.c.tia*100).toFixed(0)}%`}),dlb]),table(ledgerCols,sel.c.rows)])); }
+  };
+  inp.onchange=()=>{ const q=inp.value.trim(); const c=cache.cli.find(x=>x.nombre===q), l=cache.pre.find(x=>x.transaccion===q);
+    if(c){intSel={cli:c.id,loan:null};} else if(l){intSel={cli:l.cliente_id,loan:l.id};} else return; draw(); };
+  dt.onchange=()=>{ intAsof=dt.value||today(); draw(); };
+  draw();
 }
 function field(label,id,type='text',extra={}){ return el('label',{text:label},el('input',{id,type,...extra})); }
 function saveBtn(label,msg,fn){ const b=el('button',{class:'p',text:label}); b.onclick=async()=>{ msg.className='msg'; msg.textContent='';
