@@ -51,8 +51,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 // ====== CONFIG: paste your values from Supabase > Project Settings > API ======
-const SUPABASE_URL = "https://zeetfnjbfkadpyoxpnqr.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_n8tzT3AwY1_El0Dv9ebVgQ_2r4H8siL";   // anon/public key ONLY, never the service_role key
+const SUPABASE_URL = "https://YOUR-PROJECT.supabase.co";
+const SUPABASE_ANON_KEY = "YOUR-ANON-PUBLIC-KEY";   // anon/public key ONLY, never the service_role key
 // ==============================================================================
 
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -204,7 +204,17 @@ async function renderSec(v){
 // ===== Interest ledger: TIA = annual rate, 360-day year, daily simple interest on capital owed.
 // Each payment covers accrued interest first, then capital. Interest never goes negative:
 // anything paid beyond what is owed becomes "saldo a favor" (credit), which offsets later extra loans on the same loan.
-let COMPOUND=true; // interés sobre saldo adeudado (capital + interés no pagado)
+let METHOD='simple_saldo'; // método de interés
+const METHODS={simple_cap:'Simple diario sobre el capital',simple_saldo:'Simple diario sobre el saldo adeudado (capital + interés pendiente)',diario:'Compuesto diario',continuo:'Compuesto continuo (e^(TIA·t))'};
+// interés del periodo para 'dias' días, dado capital y interés pendiente (TIA anual, año de 360 días)
+function accrue(cap,intr,tia,dias){
+  const D=cap+intr;
+  if(METHOD==='simple_cap') return r2(cap*tia/BASIS*dias);
+  if(METHOD==='diario') return r2(D*(Math.pow(1+tia/BASIS,dias)-1));
+  if(METHOD==='continuo') return r2(D*(Math.exp(tia*dias/BASIS)-1));
+  return r2(D*tia/BASIS*dias);
+}
+const methodNote=()=>({simple_cap:'Interés simple diario solo sobre el capital.',simple_saldo:'El interés no pagado también genera interés (simple diario sobre el saldo adeudado).',diario:'Interés compuesto diario sobre el saldo adeudado.',continuo:'Interés compuesto continuo sobre el saldo adeudado, e^(TIA·t).'})[METHOD];
 const BASIS=360, r2=n=>Math.round(n*100)/100;
 const dayDiff=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/86400000);
 function calcLoan(loan,asof){
@@ -215,14 +225,14 @@ function calcLoan(loan,asof){
   if(asof<loan.fecha) return {rows,cap:0,intr:0,favor:0,saldo:0,tia,early:true};
   const movs=all.filter(p=>p.fecha<=asof).sort((a,b)=>a.fecha.localeCompare(b.fecha)||a.id-b.id);
   for(const m of movs){
-    const dias=Math.max(0,dayDiff(last,m.fecha)), i=r2((cap+(COMPOUND?intr:0))*tia/BASIS*dias); intr=r2(intr+i); if(m.fecha>last) last=m.fecha;
+    const dias=Math.max(0,dayDiff(last,m.fecha)), i=accrue(cap,intr,tia,dias); intr=r2(intr+i); if(m.fecha>last) last=m.fecha;
     if(m.importe<0){ const add=-m.importe, use=Math.min(favor,add); favor=r2(favor-use); cap=r2(cap+add-use);
       rows.push({fecha:m.fecha,concepto:'Desembolso extra',dias,interes:i,mov:add,cap,intr,favor,saldo:r2(cap+intr)}); }
     else { const pi=Math.min(m.importe,intr); intr=r2(intr-pi); const rest=r2(m.importe-pi), pc=Math.min(rest,cap);
       cap=r2(cap-pc); favor=r2(favor+rest-pc);
       rows.push({fecha:m.fecha,concepto:m.fecha<loan.fecha?'Pago (antes del préstamo)':'Pago',dias,interes:i,mov:-m.importe,cap,intr,favor,saldo:r2(cap+intr)}); }
   }
-  const dias=dayDiff(last,asof), i=r2((cap+(COMPOUND?intr:0))*tia/BASIS*dias); intr=r2(intr+i);
+  const dias=dayDiff(last,asof), i=accrue(cap,intr,tia,dias); intr=r2(intr+i);
   rows.push({fecha:asof,concepto:'Interés a la fecha',dias,interes:i,mov:0,cap,intr,favor,saldo:r2(cap+intr)});
   return {rows,cap,intr,favor,saldo:r2(cap+intr),tia};
 }
@@ -264,7 +274,7 @@ const stmtCols=[{h:'Fecha',w:110,f:r=>r.fecha},{h:'Concepto',w:190,f:r=>r.concep
   {h:'Capital',w:120,n:1,f:r=>money(r.cap)},{h:'Interés pendiente',w:140,n:1,f:r=>money(r.intr)},
   {h:'Saldo adeudado',w:140,n:1,f:r=>money(r.saldo),b:1},{h:'A favor',w:110,n:1,f:r=>r.favor?money(r.favor):'',color:()=>'#067647'}];
 const stmtSummary=c=>`Capital ${money(c.cap)}   +   Interés pendiente ${money(c.intr)}   =   Saldo adeudado ${money(c.saldo)}`+(c.favor>0?`   ·   A favor del cliente ${money(c.favor)}`:'');
-const stmtFooter=()=>'Cada pago cubre primero el interés acumulado y el resto reduce capital. '+(COMPOUND?'El interés no pagado también genera interés (se calcula sobre el saldo adeudado). ':'')+'Lo pagado de más queda como saldo a favor; el interés nunca es negativo.';
+const stmtFooter=()=>'Cada pago cubre primero el interés acumulado y el resto reduce capital. '+methodNote()+' '+'Lo pagado de más queda como saldo a favor; el interés nunca es negativo.';
 function exportPng(loan,c,asof){
   drawPng({title:'Estado de cuenta',line1:`${cliName(loan.cliente_id)}  ·  Préstamo ${loan.transaccion}`,line2:`Calculado al ${asof}`,
     summary:stmtSummary(c),cols:stmtCols,rows:c.rows,boldLast:true,footer:stmtFooter(),filename:`estado-cuenta-${loan.transaccion}-${asof}.png`});
@@ -292,12 +302,12 @@ function planPagos(loan,asof,o){
   const dates=[...Array(n)].map((_,k)=>o.freq==='mensual'?addMonths(first,k):addDays(first,k*freqStep(o)));
   const run=(A,build)=>{ let cap=c.cap,intr=c.intr,last=asof; const rows=[];
     for(let k=0;k<n;k++){ if(cap+intr<=0.005) break;
-      const dias=dayDiff(last,dates[k]), i=r2((cap+(COMPOUND?intr:0))*c.tia/BASIS*dias); intr=r2(intr+i); last=dates[k];
+      const dias=dayDiff(last,dates[k]), i=accrue(cap,intr,c.tia,dias); intr=r2(intr+i); last=dates[k];
       const due=r2(cap+intr), pay=(k===n-1&&build)?due:Math.min(A,due);
       const pi=Math.min(pay,intr); intr=r2(intr-pi); cap=r2(cap-Math.min(pay-pi,cap));
       if(build) rows.push({n:k+1,fecha:dates[k],dias,interes:i,pago:pay,capital:r2(pay-pi),saldo:r2(cap+intr)}); }
     return build?rows:r2(cap+intr); };
-  let lo=0, hi=c.saldo*Math.pow(1+c.tia/BASIS,dayDiff(asof,dates[n-1])+1)+1;
+  let lo=0, hi=c.saldo*Math.exp(c.tia*(dayDiff(asof,dates[n-1])+1)/BASIS)+1;
   for(let it=0;it<80;it++){ const mid=(lo+hi)/2; if(run(mid,false)>0.005) lo=mid; else hi=mid; }
   const A0=Math.ceil(hi*100)/100;
   // Pago variable: monto fijo propio y/o pagos cambiados fila por fila; el plan dura hasta liquidar el saldo
@@ -306,7 +316,7 @@ function planPagos(loan,asof,o){
   const base=fixed||A0, dateAt=k=>o.freq==='mensual'?addMonths(first,k):addDays(first,k*freqStep(o));
   let cap=c.cap,intr=c.intr,last=asof; const rows=[];
   for(let k=0;k<240&&cap+intr>0.005;k++){
-    const d=dateAt(k), dias=dayDiff(last,d), i=r2((cap+(COMPOUND?intr:0))*c.tia/BASIS*dias); intr=r2(intr+i); last=d;
+    const d=dateAt(k), dias=dayDiff(last,d), i=accrue(cap,intr,c.tia,dias); intr=r2(intr+i); last=d;
     const due=r2(cap+intr), want=over[k]!=null?Math.max(0,+over[k]||0):base, pay=Math.min(r2(want),due);
     const pi=Math.min(pay,intr); intr=r2(intr-pi); cap=r2(cap-Math.min(pay-pi,cap));
     rows.push({n:k+1,fecha:d,dias,interes:i,pago:pay,capital:r2(pay-pi),saldo:r2(cap+intr),edit:over[k]!=null}); }
@@ -316,7 +326,7 @@ function planPagos(loan,asof,o){
 const planCols=[{h:'No.',w:60,f:r=>String(r.n)},{h:'Fecha',w:120,f:r=>r.fecha},{h:'Días',w:70,n:1,f:r=>String(r.dias)},
   {h:'Interés del periodo',w:160,n:1,f:r=>money(r.interes)},{h:'Pago',w:140,n:1,f:r=>money(r.pago),b:1},
   {h:'Abono a capital',w:150,n:1,f:r=>money(r.capital)},{h:'Saldo restante',w:150,n:1,f:r=>money(r.saldo)}];
-const planNote=p=>(p.variable?'Pagos variables: el último pago liquida el saldo y queda en $0.00.':'El último pago se ajusta para dejar el saldo en $0.00.')+(COMPOUND?' Interés calculado sobre el saldo adeudado (capital + interés pendiente).':' Interés calculado solo sobre el capital.');
+const planNote=p=>(p.variable?'Pagos variables: el último pago liquida el saldo y queda en $0.00.':'El último pago se ajusta para dejar el saldo en $0.00.')+' '+methodNote();
 function exportPlan(loan,p,o,asof){
   drawPng({title:'Plan de pagos',line1:`${cliName(loan.cliente_id)}  ·  Préstamo ${loan.transaccion}`,line2:`Calculado al ${asof}`,
     summary:`Saldo actual ${money(p.c.saldo)}   ·   ${freqName(o)}   ·   ${p.n} ${p.n===1?'pago':'pagos'}`,
@@ -331,12 +341,12 @@ function renderInt(v){
   const inp=el('input',{list:'dl',placeholder:'Escribe un nombre o una transacción (ej. 43095-19-297)'});
   const dt=el('input',{type:'date'}); dt.value=intAsof;
   const out=el('div');
-  const cmp=el('input',{type:'checkbox',style:'width:auto;margin:0 8px 0 0'}); cmp.checked=COMPOUND;
-  const cmpL=el('label',{style:'display:flex;align-items:center;margin-top:10px;color:inherit'},[cmp,el('span',{text:'Cobrar interés sobre el saldo adeudado (el interés no pagado también genera interés)'})]);
-  cmp.onchange=()=>{COMPOUND=cmp.checked;planSt.over={};draw();};
+  const cmp=el('select',{},Object.entries(METHODS).map(([k,t])=>el('option',{value:k,text:t}))); cmp.value=METHOD;
+  const cmpL=el('label',{text:'Método de interés'},cmp);
+  cmp.onchange=()=>{METHOD=cmp.value;planSt.over={};draw();};
   v.append(el('div',{class:'card'},[el('b',{text:'Intereses y saldo adeudado'}),dl,
     el('label',{text:'Cliente o transacción'},inp),el('label',{text:'Calcular hasta'},dt),
-    cmpL,el('p',{class:'mut',text:'TIA = tasa anual, año de 360 días, interés diario. Cada pago cubre primero el interés acumulado y el resto reduce capital. Si el pago no cubre todo el interés, lo que queda sin pagar sigue generando interés (se calcula sobre el saldo adeudado = capital + interés pendiente). Lo pagado de más queda como saldo a favor (el interés nunca es negativo).'})]),out);
+    cmpL,el('p',{class:'mut',text:'TIA = tasa anual, año de 360 días. Cada pago cubre primero el interés acumulado y el resto reduce capital. El método de interés (arriba) define cómo se calcula el interés de cada periodo. Lo pagado de más queda como saldo a favor (el interés nunca es negativo).'})]),out);
   const draw=()=>{
     out.replaceChildren(); if(!intSel.cli) return;
     const loans=cache.pre.filter(p=>p.cliente_id===intSel.cli).sort((a,b)=>b.fecha.localeCompare(a.fecha)||b.id-a.id);
