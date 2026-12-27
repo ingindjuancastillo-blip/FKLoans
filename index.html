@@ -43,7 +43,7 @@
   <header><b>Créditos</b><button class="l" style="color:#fff" id="out">Salir</button></header>
   <nav id="tabs">
     <button data-t="dash" class="on">Resumen</button><button data-t="pre">Préstamos</button>
-    <button data-t="cli">Clientes</button><button data-t="pag">Movimientos</button><button data-t="new">+ Nuevo</button><button data-t="int">Intereses</button><button data-t="sec">Seguridad</button>
+    <button data-t="cli">Clientes</button><button data-t="pag">Movimientos</button><button data-t="new">+ Nuevo</button><button data-t="int">Intereses</button><button data-t="exp">Exportar</button><button data-t="sec">Seguridad</button>
   </nav>
   <main id="view"></main>
 </div>
@@ -51,8 +51,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 // ====== CONFIG: paste your values from Supabase > Project Settings > API ======
-const SUPABASE_URL = "https://zeetfnjbfkadpyoxpnqr.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_n8tzT3AwY1_El0Dv9ebVgQ_2r4H8siL";   // anon/public key ONLY, never the service_role key
+const SUPABASE_URL = "https://YOUR-PROJECT.supabase.co";
+const SUPABASE_ANON_KEY = "YOUR-ANON-PUBLIC-KEY";   // anon/public key ONLY, never the service_role key
 // ==============================================================================
 
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -161,6 +161,7 @@ function render(){
   }
   if (tab==='new') renderForms(v);
   if (tab==='int') renderInt(v);
+  if (tab==='exp') renderExp(v);
   if (tab==='sec') renderSec(v);
 }
 function renderClient(v){
@@ -409,6 +410,45 @@ function renderInt(v){
 function field(label,id,type='text',extra={}){ return el('label',{text:label},el('input',{id,type,...extra})); }
 function saveBtn(label,msg,fn){ const b=el('button',{class:'p',text:label}); b.onclick=async()=>{ msg.className='msg'; msg.textContent='';
   const err=await fn(); if(err){msg.textContent=err;} else {msg.className='ok'; msg.textContent='✔ Guardado'; await load();} }; return b; }
+// ---- Export CSV ----
+function toCsv(cols,rows){
+  const q=x=>{ if(x==null) return ''; const t=String(x); return /[",\n\r;]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t; };
+  return '\ufeff'+[cols.map(q).join(',')].concat(rows.map(r=>cols.map(c=>q(r[c])).join(','))).join('\r\n');
+}
+function saveCsv(name,cols,rows){
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([toCsv(cols,rows)],{type:'text/csv;charset=utf-8'}));
+  a.download=name; document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+const keysOf=rows=>[...rows.reduce((st,r)=>{Object.keys(r).forEach(k=>st.add(k));return st;},new Set())];
+function renderExp(v){
+  const dt=el('input',{type:'date'}); dt.value=intAsof; const msg=el('p',{class:'mut'});
+  const stamp=()=>dt.value||today();
+  const cliOf=id=>cache.cli.find(c=>c.id===id)||{};
+  const btn=(t,fn)=>{ const b=el('button',{class:'p',text:t,style:'margin:4px 6px 4px 0'}); b.onclick=()=>{ try{ msg.textContent=fn(); }catch(e){ msg.textContent='Error: '+e.message; } }; return b; };
+  const calcAll=()=>cache.pre.map(l=>({l,c:calcLoan(l,stamp())}));
+  const bAll=btn('Todo combinado (cliente + préstamo + movimientos)',()=>{
+    const cols=['cliente','codigo_cliente','prestamo','fecha_prestamo','tia','movimiento_fecha','movimiento_importe','movimiento_tipo'];
+    const out=[]; cache.pre.forEach(l=>{ const mv=cache.pag.filter(p=>p.prestamo_id===l.id).sort((a,b)=>a.fecha.localeCompare(b.fecha)||a.id-b.id);
+      const base={cliente:l.cliente,codigo_cliente:cliOf(l.cliente_id).codigo||'',prestamo:l.transaccion,fecha_prestamo:l.fecha,tia:l.tia};
+      if(!mv.length) out.push({...base,movimiento_fecha:'',movimiento_importe:'',movimiento_tipo:'sin movimientos'});
+      mv.forEach(m=>out.push({...base,movimiento_fecha:m.fecha,movimiento_importe:m.importe,movimiento_tipo:+m.importe<0?'desembolso extra':'cobro'})); });
+    saveCsv('creditos-todo.csv',cols,out); return `Exportadas ${out.length} filas.`; });
+  const bPre=btn('Préstamos con saldos al día elegido',()=>{
+    const rows=calcAll().map(({l,c})=>({...l,metodo_interes:METHODS[METHOD],calculado_al:stamp(),capital:c.cap,interes_pendiente:c.intr,saldo_adeudado:c.saldo,a_favor_cliente:c.favor}));
+    saveCsv('prestamos-saldos-'+stamp()+'.csv',keysOf(rows),rows); return `Exportados ${rows.length} préstamos.`; });
+  const bInt=btn('Detalle de intereses de todos los préstamos',()=>{
+    const out=[]; calcAll().forEach(({l,c})=>c.rows.forEach(r=>out.push({cliente:l.cliente,prestamo:l.transaccion,tia:c.tia,fecha:r.fecha,concepto:r.concepto,dias:r.dias,interes_periodo:r.interes,movimiento:r.mov,capital:r.cap,interes_pendiente:r.intr,saldo_adeudado:r.saldo,a_favor:r.favor,metodo:METHODS[METHOD]})));
+    saveCsv('detalle-intereses-'+stamp()+'.csv',keysOf(out),out); return `Exportadas ${out.length} filas.`; });
+  const bCli=btn('Clientes',()=>{ saveCsv('clientes.csv',keysOf(cache.cli),cache.cli); return `Exportados ${cache.cli.length} clientes.`; });
+  const bPag=btn('Movimientos (pagos y desembolsos)',()=>{ const rows=cache.pag.map(p=>({...p,cliente:loanById(p.prestamo_id).cliente||'',prestamo:loanById(p.prestamo_id).transaccion||''}));
+    saveCsv('movimientos.csv',keysOf(rows),rows); return `Exportados ${rows.length} movimientos.`; });
+  v.append(el('div',{class:'card'},[el('b',{text:'Exportar a CSV'}),
+    el('p',{class:'mut',text:'Archivos para abrir en Excel o Google Sheets. Los importes van sin formato de moneda.'}),
+    el('label',{text:'Fecha de cálculo (para saldos e intereses)'},dt),
+    el('p',{class:'mut',text:'Método de interés: '+METHODS[METHOD]+' (cámbialo en la pestaña Intereses).'}),
+    el('div',{style:'display:flex;flex-wrap:wrap'},[bAll,bPre,bInt,bCli,bPag]),msg]));
+  dt.onchange=()=>{intAsof=dt.value||today();};
+}
 function renderForms(v){
   // Movement on an existing loan
   const loanSel=el('select',{id:'f_loan'}); [...cache.pre].sort((a,b)=>a.cliente.localeCompare(b.cliente)||b.fecha.localeCompare(a.fecha)).forEach(r=>
