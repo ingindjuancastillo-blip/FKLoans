@@ -43,7 +43,7 @@
   <header><b>Créditos</b><button class="l" style="color:#fff" id="out">Salir</button></header>
   <nav id="tabs">
     <button data-t="dash" class="on">Resumen</button><button data-t="pre">Préstamos</button>
-    <button data-t="cli">Clientes</button><button data-t="pag">Movimientos</button><button data-t="new">+ Nuevo</button><button data-t="int">Intereses</button><button data-t="cha">Gráficas</button><button data-t="ins">Insights</button><button data-t="nif">NIIF</button><button data-t="exp">Exportar</button><button data-t="sec">Seguridad</button>
+    <button data-t="cli">Clientes</button><button data-t="pag">Movimientos</button><button data-t="new">+ Nuevo</button><button data-t="int">Intereses</button><button data-t="cha">Gráficas</button><button data-t="ins">Insights</button><button data-t="nif">NIIF</button><button data-t="nin">Insights NIIF</button><button data-t="exp">Exportar</button><button data-t="sec">Seguridad</button>
   </nav>
   <main id="view"></main>
 </div>
@@ -51,8 +51,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 // ====== CONFIG: paste your values from Supabase > Project Settings > API ======
-const SUPABASE_URL = "https://zeetfnjbfkadpyoxpnqr.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_n8tzT3AwY1_El0Dv9ebVgQ_2r4H8siL";   // anon/public key ONLY, never the service_role key
+const SUPABASE_URL = "https://YOUR-PROJECT.supabase.co";
+const SUPABASE_ANON_KEY = "YOUR-ANON-PUBLIC-KEY";   // anon/public key ONLY, never the service_role key
 // ==============================================================================
 
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -167,6 +167,7 @@ function render(){
   if (tab==='cha') renderCharts(v);
   if (tab==='ins') renderInsights(v);
   if (tab==='nif') renderNiif(v);
+  if (tab==='nin') renderNiifIns(v);
   if (tab==='exp') renderExp(v);
   if (tab==='sec') renderSec(v);
 }
@@ -456,7 +457,8 @@ function chartSvg(o){ // {labels,series:[{name,color,values}],line:{name,color,v
       g+=dlab(L+i*bw+bw/2, T+ph-v/mx2*ph-(bw<34?6:7), fmtL(v), o.line.color, bw<34, bw<12?7:9); }); }
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" font-family="Inter,Arial,sans-serif"><rect width="${W}" height="${H}" fill="#fff"/>${g}</svg>`;
 }
-function lineSvg(o){ // {labels,lines:[{name,color,values,axis:'l'|'r'}]}
+function lineSvg(o){ // {labels,lines:[{name,color,values,axis:'l'|'r'}],pct}
+  const AX=o.pct?(v=>v.toFixed(0)+'%'):fmtK, LB=o.pct?(v=>v.toFixed(1)+'%'):fmtL, TT=o.pct?(v=>v.toFixed(2)+'%'):money;
   const W=o.w||680,H=o.h||260,hasR=o.lines.some(l=>l.axis==='r'),L=56,R=hasR?56:30,T=10,B=28,n=o.labels.length,ph=H-T-B,pw=W-L-R;
   const rng=ax=>{ const v=o.lines.filter(l=>(l.axis||'l')===ax).flatMap(l=>l.values); if(!v.length) return null; let mn=Math.min(0,...v),mx=Math.max(0,...v); if(mx===mn) mx=mn+1; const pt=(mx-mn)*.3, pb=(mx-mn)*.1; return {mn:mn<0?mn-pb:0,mx:mx>0?mx+pt:0}; };
   const rg={l:rng('l'),r:rng('r')};
@@ -464,15 +466,15 @@ function lineSvg(o){ // {labels,lines:[{name,color,values,axis:'l'|'r'}]}
     const fr=q=>(0-q.mn)/(q.mx-q.mn), f=Math.max(fr(rg.l),fr(rg.r));
     ['l','r'].forEach(k=>{ const q=rg[k]; if(fr(q)<f-1e-9){ q.mn=f>=1?q.mn:-f*q.mx/(1-f); } else if(fr(q)>f+1e-9&&f>0){ q.mx=-q.mn*(1-f)/f; } else if(f===0){ q.mn=0; } }); }
   const X=i=>L+(n===1?pw/2:i*pw/(n-1)), Y=(v,ax)=>{ const r=rg[ax]; return T+ph-(v-r.mn)/(r.mx-r.mn)*ph; };
-  let g=''; const ref=rg.l; for(let t=0;t<=4;t++){ const v=ref.mn+(ref.mx-ref.mn)*t/4, y=Y(v,'l'); g+=`<line x1="${L}" x2="${W-R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#e5e7eb"/><text x="${L-6}" y="${(y+3).toFixed(1)}" font-size="10" fill="#6b7280" text-anchor="end">${fmtK(v)}</text>`;
+  let g=''; const ref=rg.l; for(let t=0;t<=4;t++){ const v=ref.mn+(ref.mx-ref.mn)*t/4, y=Y(v,'l'); g+=`<line x1="${L}" x2="${W-R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#e5e7eb"/><text x="${L-6}" y="${(y+3).toFixed(1)}" font-size="10" fill="#6b7280" text-anchor="end">${AX(v)}</text>`;
     if(hasR){ const c=o.lines.find(l=>l.axis==='r'), v2=rg.r.mn+(rg.r.mx-rg.r.mn)*t/4; g+=`<text x="${W-R+6}" y="${(T+ph-t/4*ph+3).toFixed(1)}" font-size="10" fill="${c.color}">${fmtK(v2)}</text>`; } }
   const z=Y(0,'l'); g+=`<line x1="${L}" x2="${W-R}" y1="${z.toFixed(1)}" y2="${z.toFixed(1)}" stroke="#9ca3af" stroke-dasharray="4 3"/>`;
   const step=Math.ceil(n/13); o.labels.forEach((l,i)=>{ if(i%step===0||(i===n-1&&(n-1)%step>=step*0.6)) g+=`<text x="${X(i).toFixed(1)}" y="${H-10}" font-size="10" fill="#6b7280" text-anchor="middle">${l}</text>`; });
   o.lines.forEach(l=>{ const ax=l.axis||'l', pts=l.values.map((v,i)=>`${X(i).toFixed(1)},${Y(v,ax).toFixed(1)}`).join(' ');
     g+=`<polyline points="${pts}" fill="none" stroke="${l.color}" stroke-width="2.2" stroke-linejoin="round"/>`;
     const sp=n>1?pw/(n-1):pw, rot=sp<34, fs=sp<12?7:9;
-    l.values.forEach((v,i)=>{ if(n<=120) g+=`<circle cx="${X(i).toFixed(1)}" cy="${Y(v,ax).toFixed(1)}" r="2.6" fill="${l.color}"><title>${o.labels[i]} · ${l.name}: ${money(v)}</title></circle>`;
-      g+=dlab(X(i), Y(v,ax)-(rot?7:8), fmtL(v), l.color==='#0f766e'?'#0b5e57':'#5b21b6', rot, fs); }); });
+    l.values.forEach((v,i)=>{ if(n<=120) g+=`<circle cx="${X(i).toFixed(1)}" cy="${Y(v,ax).toFixed(1)}" r="2.6" fill="${l.color}"><title>${o.labels[i]} · ${l.name}: ${TT(v)}</title></circle>`;
+      g+=dlab(X(i), Y(v,ax)-(rot?7:8), LB(v), l.color==='#0f766e'?'#0b5e57':'#5b21b6', rot, fs); }); });
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" font-family="Inter,Arial,sans-serif"><rect width="${W}" height="${H}" fill="#fff"/>${g}</svg>`;
 }
 function cashBalance(e){ let d=0,c=0; cache.pre.forEach(l=>{ if(l.fecha<=e) d+=loanImporte(l); }); cache.pag.forEach(p=>{ if(p.fecha<=e){ if(+p.importe<0) d-=+p.importe; else c+=+p.importe; } }); return r2(d-c); }
@@ -588,7 +590,9 @@ function niPeriods(){
   const cur=mk(y,m0,m1); let py=y,pa=m0-m,pb=m0-1; if(pa<1){ py=y-1; pa+=12; pb+=12; }
   return [cur,mk(py,pa,pb)];
 }
-function niPos(d,P){ let cap=0,rec=0,ecl=0,fav=0,intr=0,cum=0; const st={1:{n:0,cap:0,ecl:0},2:{n:0,cap:0,ecl:0},3:{n:0,cap:0,ecl:0}}, RATE={1:P.r1/100,2:P.r2/100,3:P.r3/100}, d90=addDays(d,-90);
+const _npc=new Map();
+function niPos(d,P){ const k=[d,P.d1,P.d2,P.r1,P.r2,P.r3,METHOD,cache.pag.length,cache.cap.length,cache.pre.length].join('|'); if(!_npc.has(k)){ if(_npc.size>60) _npc.clear(); _npc.set(k,niPosRaw(d,P)); } return _npc.get(k); }
+function niPosRaw(d,P){ let cap=0,rec=0,ecl=0,fav=0,intr=0,cum=0; const st={1:{n:0,cap:0,ecl:0},2:{n:0,cap:0,ecl:0},3:{n:0,cap:0,ecl:0}}, RATE={1:P.r1/100,2:P.r2/100,3:P.r3/100}, d90=addDays(d,-90);
   cache.pre.forEach(l=>{ if(l.fecha>d) return; const c=calcLoan(l,d); cum+=c.rows.reduce((q,r)=>q+r.interes,0); fav+=c.favor; intr+=c.intr; cap+=c.cap;
     if(c.saldo<=1) return; const pays=(pagIdx().get(l.id)||[]).filter(p=>+p.importe>0&&p.fecha<=d).map(p=>p.fecha).sort(), ref=pays.length?pays[pays.length-1]:l.fecha;
     const dsl=dayDiff(ref<l.fecha?l.fecha:ref,d), sg=dsl<=P.d1?1:dsl<=P.d2?2:3;
@@ -598,7 +602,7 @@ function niPos(d,P){ let cap=0,rec=0,ecl=0,fav=0,intr=0,cum=0; const st={1:{n:0,
   const gast=r2(cache.cap.filter(m=>m.fecha<=d&&m.tipo==='gasto').reduce((a,m)=>a+ +m.importe,0));
   const cash=r2(-cashBalance(d)+aport-gast);
   return {cap,rec,ecl,fav,intr,cum,aport,cash,st,eq:cash+cap+rec-ecl-fav}; }
-function niPeriod(pd,a){ const b=niPos(pd.E,niSt), S=pd.S, E=pd.E; let des=0,cob=0;
+function niPeriod(pd,a,b0){ const b=b0||niPos(pd.E,niSt), S=pd.S, E=pd.E; let des=0,cob=0;
   cache.pag.forEach(p=>{ if(p.fecha>=S&&p.fecha<=E){ +p.importe<0?des-=+p.importe:cob+=+p.importe; } }); cache.pre.forEach(l=>{ if(l.fecha>=S&&l.fecha<=E) des+=loanImporte(l); });
   const intPaid=a.intr+(b.cum-a.cum)-b.intr, capColl=cob-intPaid-(b.fav-a.fav), ing=intPaid+(b.rec-a.rec), gEcl=b.ecl-a.ecl;
   const aport=capSum('aportacion',S,E), ret=capSum('retiro',S,E), gast=capSum('gasto',S,E), ni=ing-gEcl-gast;
@@ -668,6 +672,58 @@ function renderNiif(v){
       {h:'',f:r=>'',edit:r=>{ const b=el('button',{text:'Borrar'}); b.onclick=()=>del(r); return b; }}],cache.cap.slice(0,50)),el('p',{class:'mut',text:cache.cap.length>50?'Se muestran los 50 más recientes.':''})]));
 }
 const fmtP=n=>{ const v=Math.round(n); const s=Math.abs(v).toLocaleString('es-MX'); return v<0?`(${s})`:s; };
+// ---- NIIF insights and charts ----
+function niBefore(p){ const E=addDays(p.S,-1);
+  if(niSt.mode==='mov'){ const n=Math.max(1,Math.round(+niSt.n)||1), S=addDays(addMonths(E,-n),1); return {S,E,label:`${S} a ${E}`}; }
+  const m=NFREQ[niSt.freq], S=addMonths(p.S,-m), y=+S.slice(0,4), mo=+S.slice(5,7);
+  const lab=niSt.freq==='mensual'?`${y}-${p2(mo)}`:niSt.freq==='trimestral'?`${y}-T${(mo-1)/3+1}`:niSt.freq==='semestral'?`${y}-S${(mo-1)/6+1}`:String(y); return {S,E,label:lab}; }
+function niSeries(){
+  const K=niSt.mode==='mov'?8:({mensual:12,trimestral:8,semestral:6,anual:6})[niSt.freq]; let ps=[niPeriods()[0]]; while(ps.length<K) ps.unshift(niBefore(ps[0]));
+  let a=niPos(addDays(ps[0].S,-1),niSt); return ps.map(pd=>{ const b=niPos(pd.E,niSt), r=niPeriod(pd,a,b); a=b; return r; });
+}
+function renderNiifIns(v){
+  const out=el('div'), rg=()=>{ niSt.mode=md.value; niSt.freq=fq.value; niSt.n=+nn.value||3; niSt.end=de.value||''; v.replaceChildren(); renderNiifIns(v); };
+  const md=el('select',{},[el('option',{value:'cal',text:'Calendario'}),el('option',{value:'mov',text:'Móvil (últimos N meses)'})]); md.value=niSt.mode;
+  const fq=el('select',{},Object.entries(NF_TXT).map(([k,t])=>el('option',{value:k,text:t}))); fq.value=niSt.freq;
+  const nn=el('select',{},[1,3,6,12].map(n=>el('option',{value:String(n),text:n+(n===1?' mes':' meses')}))); nn.value=String(niSt.n);
+  const de=el('input',{type:'date'}); de.value=niSt.end||today(); [md,fq,nn,de].forEach(x=>x.onchange=rg); const L=(t,x)=>el('label',{text:t},x);
+  v.append(el('div',{class:'card'},[el('b',{text:'Insights y gráficas NIIF'}),L('Tipo de periodo',md),niSt.mode==='cal'?L('Frecuencia',fq):L('Ventana móvil',nn),L(niSt.mode==='cal'?'Periodo que contiene la fecha':'Al día (fin de la ventana)',de),
+    el('p',{class:'mut',text:`Misma selección que la pestaña NIIF (etapas y estimaciones se editan allá). Interés calculado con: ${METHODS[METHOD]}.`})]),out);
+  let ser; try{ ser=niSeries(); }catch(e){ return out.append(el('p',{class:'msg',text:'Error: '+e.message})); }
+  const X=ser[ser.length-1], Y=ser[ser.length-2], p0=X.pd, p1=Y.pd, fp=x=>x==null||!isFinite(x)?'n/d':x.toFixed(1)+'%';
+  const days=x=>dayDiff(x.pd.S,x.pd.E)+1, avg=(x,k)=>(x.a[k]+x.b[k])/2;
+  const ann=(x,val,base)=>base>0?val/base*365/days(x)*100:null;
+  const m=x=>({rend:ann(x,x.ing,avg(x,'cap')),risk:ann(x,x.gEcl,avg(x,'cap')),roe:ann(x,x.ni,(x.a.eq+x.b.eq)/2),pct3:x.b.cap>0?x.b.st[3].cap/x.b.cap*100:0,cov:x.b.cap>0?x.b.ecl/x.b.cap*100:0,cov3:x.b.st[3].cap>0?x.b.st[3].ecl/x.b.st[3].cap*100:0,
+    act:x.b.cash+x.b.cap+x.b.rec-x.b.ecl, cobr:x.intPaid+x.capColl, opf:x.intPaid+x.capColl-x.des-x.gast});
+  const mx=m(X), my=m(Y), items=[], add=(lvl,t,txt)=>items.push({lvl,t,txt}), pc=(a,b)=>b>0||b<0?((a-b)/Math.abs(b)*100):null, sg=x=>x==null?'sin referencia':(x>=0?'+':'')+x.toFixed(0)+'%';
+  add(X.ni<0?'bad':'ok','Resultado del periodo',`${money(X.ni)} en ${p0.label} contra ${money(Y.ni)} en ${p1.label}${Y.ni!==0?` (${sg(pc(X.ni,Y.ni))})`:''}. ${X.ni<0?'La pérdida viene sobre todo de interés revertido y estimaciones por préstamos que pasaron a etapa 3.':'Ingresos por intereses y recuperaciones superan a estimaciones y gastos.'}`);
+  add(X.ing>0&&X.intPaid/X.ing<0.5?'mid':'info','Calidad del ingreso',X.ing>0?`Ingreso por intereses reconocido: ${money(X.ing)}; de eso, ${money(X.intPaid)} (${fp(X.intPaid/X.ing*100)}) ya se cobró en efectivo.`:`El ingreso neto por intereses fue ${money(X.ing)}: se revirtió más interés del que se devengó. Cobraste ${money(X.intPaid)} de interés en efectivo.`);
+  add('info','Rendimiento sobre cartera (anualizado)',`${fp(mx.rend)} del ingreso sobre la cartera bruta promedio (antes: ${fp(my.rend)}). Costo del riesgo anualizado: ${fp(mx.risk)} (antes ${fp(my.risk)}).`);
+  add(mx.pct3>50?'bad':mx.pct3>25?'mid':'ok','Cartera en etapa 3',`${fp(mx.pct3)} del capital está en etapa 3 (${X.b.st[3].n} préstamos, ${money(X.b.st[3].cap)}); antes ${fp(my.pct3)}. Cobertura de la etapa 3: ${fp(mx.cov3)}.`);
+  add(mx.cov<20?'mid':'info','Cobertura de la estimación',`La estimación (${money(X.b.ecl)}) cubre ${fp(mx.cov)} de la cartera bruta (antes ${fp(my.cov)}).`);
+  add(mx.cobr>=X.des?'ok':'mid','Cobranza vs colocación',`La cobranza (${money(mx.cobr)}) cubre ${X.des>0?fp(mx.cobr/X.des*100):'n/d'} de lo desembolsado (${money(X.des)}). Flujo neto de operación: ${money(mx.opf)}.`);
+  add(X.b.cash<0?'bad':'info','Efectivo',X.b.cash<0?`El efectivo derivado es negativo (${money(X.b.cash)}): faltan aportaciones por capturar en la pestaña NIIF.`:`Efectivo derivado al cierre: ${money(X.b.cash)} (${fp(mx.act>0?X.b.cash/mx.act*100:null)} del activo).`);
+  add(X.ret>Math.max(X.ni,0)&&X.ret>0?'mid':'info','Capital y retiros',`ROE anualizado: ${fp(mx.roe)}. Aportaciones del periodo ${money(X.aport)}, retiros ${money(X.ret)}.`+(X.ret>Math.max(X.ni,0)&&X.ret>0?' Retiraste más de lo que generó el negocio en el periodo: el capital se está consumiendo.':''));
+  add('info','Estructura del balance',`Cartera neta: ${fp(mx.act>0?(X.b.cap+X.b.rec-X.b.ecl)/mx.act*100:null)} del activo. Pasivo (saldos a favor de clientes): ${fp(mx.act>0?X.b.fav/mx.act*100:null)} del activo.`);
+  if(X.gast>0) add('info','Eficiencia',`Gastos de operación ${money(X.gast)} (${X.ing>0?fp(X.gast/X.ing*100)+' del ingreso por intereses':'sin ingreso positivo de referencia'}).`);
+  out.append(el('div',{class:'card'},[el('b',{text:`Insights NIIF · ${p0.label} (${p0.S} a ${p0.E})`}),el('div',{class:'mut',text:'Comparado contra '+p1.label}),
+    ...items.map(it=>el('div',{style:'display:flex;gap:10px;padding:10px 0;border-top:1px solid #f1f5f9'},[el('div',{style:`width:12px;height:12px;border-radius:50%;margin-top:4px;flex:none;background:${{bad:'#dc2626',mid:'#f59e0b',ok:'#0f766e',info:'#2563eb'}[it.lvl]}`}),el('div',{},[el('b',{text:it.t}),el('div',{text:it.txt})])]))]));
+  // charts
+  const lab=ser.map(x=>x.pd.label), sub=`${niSt.mode==='cal'?NF_TXT[niSt.freq]:'Móvil '+niSt.n+'m'} · ${ser.length} periodos hasta ${p0.E}`;
+  const add2=(title,note,svg,file)=>{ const h=el('div'); h.innerHTML=svg; const b=el('button',{class:'p',text:'Descargar PNG',style:'margin-top:6px'}); b.onclick=()=>svgPng(svg,title,sub,file+'-'+p0.E+'.png'); out.append(el('div',{class:'card'},[el('b',{text:title}),el('div',{class:'mut',text:note}),h,b])); };
+  const nz=a=>a.map(x=>Math.max(0,x));
+  out.append(el('div',{class:'card'},[el('b',{text:'Gráficas por estado financiero'}),el('div',{class:'mut',text:sub})]));
+  add2('Situación financiera: activo y capital','Efectivo, cartera neta y capital contable al cierre de cada periodo.',chartOrLine(lab,[{name:'Efectivo',color:'#0f766e',values:ser.map(x=>x.b.cash)},{name:'Cartera neta',color:'#f59e0b',values:ser.map(x=>x.b.cap+x.b.rec-x.b.ecl)},{name:'Capital contable',color:'#7c3aed',values:ser.map(x=>x.b.eq)}]),'niif-situacion');
+  add2('Situación financiera: cartera por etapa NIIF 9','Capital por etapa (1 al corriente, 2 con retraso moderado, 3 deteriorada).',chartSvg({labels:lab,series:[{name:'Etapa 1',color:'#0f766e',values:ser.map(x=>x.b.st[1].cap)},{name:'Etapa 2',color:'#f59e0b',values:ser.map(x=>x.b.st[2].cap)},{name:'Etapa 3',color:'#dc2626',values:ser.map(x=>x.b.st[3].cap)}]}),'niif-etapas');
+  add2('Resultados: ingresos, estimaciones y gastos','Ingreso por intereses, gasto por pérdidas esperadas (negativo = recuperación) y gastos de operación.',lineSvg({labels:lab,lines:[{name:'Ingresos por intereses',color:'#0f766e',values:ser.map(x=>x.ing)},{name:'Gasto por pérdidas esperadas',color:'#f59e0b',values:ser.map(x=>x.gEcl)},{name:'Gastos de operación',color:'#dc2626',values:ser.map(x=>x.gast)}]}),'niif-resultados');
+  add2('Resultados: resultado del periodo','Ingresos − estimaciones − gastos de operación.',lineSvg({labels:lab,lines:[{name:'Resultado del periodo',color:'#7c3aed',values:ser.map(x=>x.ni)}]}),'niif-resultado-neto');
+  add2('Flujos de efectivo: cobros y desembolsos','Cobros de interés, cobros de capital y desembolsos de préstamos por periodo.',chartSvg({labels:lab,series:[{name:'Cobros de intereses',color:'#0f766e',values:nz(ser.map(x=>x.intPaid))},{name:'Cobros de capital',color:'#2563eb',values:nz(ser.map(x=>x.capColl))},{name:'Desembolsos',color:'#f59e0b',values:ser.map(x=>x.des)}]}),'niif-flujos');
+  add2('Flujos de efectivo: flujo neto y efectivo final','Flujo neto de operación y efectivo al cierre.',lineSvg({labels:lab,lines:[{name:'Flujo neto de operación',color:'#0f766e',values:ser.map(x=>x.intPaid+x.capColl-x.des-x.gast)},{name:'Efectivo al final',color:'#7c3aed',values:ser.map(x=>x.b.cash)}]}),'niif-efectivo');
+  add2('Cambios en el capital: composición','Aportaciones netas acumuladas, resultados acumulados y capital contable total.',lineSvg({labels:lab,lines:[{name:'Aportaciones netas',color:'#2563eb',values:ser.map(x=>x.b.aport)},{name:'Resultados acumulados',color:'#f59e0b',values:ser.map(x=>x.b.eq-x.b.aport)},{name:'Capital contable',color:'#7c3aed',values:ser.map(x=>x.b.eq)}]}),'niif-capital');
+  add2('Indicadores (%)','Cartera en etapa 3, cobertura de la estimación y resultado sobre el capital contable promedio del periodo (sin anualizar).',lineSvg({pct:1,labels:lab,lines:[{name:'% cartera en etapa 3',color:'#dc2626',values:ser.map(x=>x.b.cap>0?x.b.st[3].cap/x.b.cap*100:0)},{name:'Cobertura de estimación',color:'#0f766e',values:ser.map(x=>x.b.cap>0?x.b.ecl/x.b.cap*100:0)},{name:'Resultado / capital promedio',color:'#7c3aed',values:ser.map(x=>{ const b=(x.a.eq+x.b.eq)/2; return b>0?x.ni/b*100:0; })}]}),'niif-indicadores');
+}
+// bars only make sense for non-negative series; otherwise use lines
+function chartOrLine(lab,series){ return series.every(s=>s.values.every(x=>x>=0))?chartSvg({labels:lab,series}):lineSvg({labels:lab,lines:series}); }
 // ---- Export CSV ----
 function toCsv(cols,rows){
   const q=x=>{ if(x==null) return ''; const t=String(x); return /[",\n\r;]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t; };
