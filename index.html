@@ -51,8 +51,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 // ====== CONFIG: paste your values from Supabase > Project Settings > API ======
-const SUPABASE_URL = "https://zeetfnjbfkadpyoxpnqr.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_n8tzT3AwY1_El0Dv9ebVgQ_2r4H8siL";   // anon/public key ONLY, never the service_role key
+const SUPABASE_URL = "https://YOUR-PROJECT.supabase.co";
+const SUPABASE_ANON_KEY = "YOUR-ANON-PUBLIC-KEY";   // anon/public key ONLY, never the service_role key
 // ==============================================================================
 
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -316,7 +316,7 @@ function planPagos(loan,asof,o){
 const planCols=[{h:'No.',w:60,f:r=>String(r.n)},{h:'Fecha',w:120,f:r=>r.fecha},{h:'Días',w:70,n:1,f:r=>String(r.dias)},
   {h:'Interés del periodo',w:160,n:1,f:r=>money(r.interes)},{h:'Pago',w:140,n:1,f:r=>money(r.pago),b:1},
   {h:'Abono a capital',w:150,n:1,f:r=>money(r.capital)},{h:'Saldo restante',w:150,n:1,f:r=>money(r.saldo)}];
-const planNote=p=>p.variable?'Pagos variables: el último pago liquida el saldo y queda en $0.00.':'El último pago se ajusta para dejar el saldo en $0.00.';
+const planNote=p=>(p.variable?'Pagos variables: el último pago liquida el saldo y queda en $0.00.':'El último pago se ajusta para dejar el saldo en $0.00.')+(COMPOUND?' Interés calculado sobre el saldo adeudado (capital + interés pendiente).':' Interés calculado solo sobre el capital.');
 function exportPlan(loan,p,o,asof){
   drawPng({title:'Plan de pagos',line1:`${cliName(loan.cliente_id)}  ·  Préstamo ${loan.transaccion}`,line2:`Calculado al ${asof}`,
     summary:`Saldo actual ${money(p.c.saldo)}   ·   ${freqName(o)}   ·   ${p.n} ${p.n===1?'pago':'pagos'}`,
