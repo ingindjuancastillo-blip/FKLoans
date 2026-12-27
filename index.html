@@ -51,8 +51,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 // ====== CONFIG: paste your values from Supabase > Project Settings > API ======
-const SUPABASE_URL = "https://zeetfnjbfkadpyoxpnqr.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_n8tzT3AwY1_El0Dv9ebVgQ_2r4H8siL";   // anon/public key ONLY, never the service_role key
+const SUPABASE_URL = "https://YOUR-PROJECT.supabase.co";
+const SUPABASE_ANON_KEY = "YOUR-ANON-PUBLIC-KEY";   // anon/public key ONLY, never the service_role key
 // ==============================================================================
 
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -112,7 +112,7 @@ function table(cols, rows){
   cols.forEach(c=>h.append(el('th',{text:c.h,class:c.n?'n':''}))); t.append(el('thead',{},h));
   const b=el('tbody'); rows.forEach(r=>{const tr=el('tr');
     cols.forEach(c=>{ const td=el('td',{class:(c.n?'n ':'')+(c.cls?c.cls(r):'')});
-      if(c.link){ const a=el('button',{class:'l',text:c.f(r)}); a.onclick=()=>c.link(r); td.append(a);} else td.textContent=c.f(r); tr.append(td); });
+      if(c.edit){ td.append(c.edit(r)); } else if(c.link){ const a=el('button',{class:'l',text:c.f(r)}); a.onclick=()=>c.link(r); td.append(a);} else td.textContent=c.f(r); tr.append(td); });
     b.append(tr);});
   t.append(b); return el('div',{class:'wrap'},t);
 }
@@ -298,20 +298,32 @@ function planPagos(loan,asof,o){
     return build?rows:r2(cap+intr); };
   let lo=0, hi=c.saldo*(1+c.tia*(dayDiff(asof,dates[n-1])+1)/BASIS)+1;
   for(let it=0;it<80;it++){ const mid=(lo+hi)/2; if(run(mid,false)>0.005) lo=mid; else hi=mid; }
-  const A=Math.ceil(hi*100)/100, rows=run(A,true), total=r2(rows.reduce((s,r)=>s+r.pago,0));
-  return {c,rows,A,total,n:rows.length,first};
+  const A0=Math.ceil(hi*100)/100;
+  // Pago variable: monto fijo propio y/o pagos cambiados fila por fila; el plan dura hasta liquidar el saldo
+  const over=o.over||{}, hasOver=Object.keys(over).length>0, fixed=+o.pago>0?r2(+o.pago):0;
+  if(!hasOver&&!fixed){ const rows=run(A0,true), total=r2(rows.reduce((s,r)=>s+r.pago,0)); return {c,rows,A:A0,A0,total,n:rows.length,first,variable:false}; }
+  const base=fixed||A0, dateAt=k=>o.freq==='mensual'?addMonths(first,k):addDays(first,k*freqStep(o));
+  let cap=c.cap,intr=c.intr,last=asof; const rows=[];
+  for(let k=0;k<240&&cap+intr>0.005;k++){
+    const d=dateAt(k), dias=dayDiff(last,d), i=r2(cap*c.tia/BASIS*dias); intr=r2(intr+i); last=d;
+    const due=r2(cap+intr), want=over[k]!=null?Math.max(0,+over[k]||0):base, pay=Math.min(r2(want),due);
+    const pi=Math.min(pay,intr); intr=r2(intr-pi); cap=r2(cap-Math.min(pay-pi,cap));
+    rows.push({n:k+1,fecha:d,dias,interes:i,pago:pay,capital:r2(pay-pi),saldo:r2(cap+intr),edit:over[k]!=null}); }
+  if(cap+intr>0.005) return {error:'Con ese pago el saldo no se liquida en 240 periodos (no alcanza a cubrir el interés). Sube el pago.'};
+  return {c,rows,A:base,A0,total:r2(rows.reduce((s,r)=>s+r.pago,0)),n:rows.length,first,variable:true};
 }
 const planCols=[{h:'No.',w:60,f:r=>String(r.n)},{h:'Fecha',w:120,f:r=>r.fecha},{h:'Días',w:70,n:1,f:r=>String(r.dias)},
   {h:'Interés del periodo',w:160,n:1,f:r=>money(r.interes)},{h:'Pago',w:140,n:1,f:r=>money(r.pago),b:1},
   {h:'Abono a capital',w:150,n:1,f:r=>money(r.capital)},{h:'Saldo restante',w:150,n:1,f:r=>money(r.saldo)}];
+const planNote=p=>p.variable?'Pagos variables: el último pago liquida el saldo y queda en $0.00.':'El último pago se ajusta para dejar el saldo en $0.00.';
 function exportPlan(loan,p,o,asof){
   drawPng({title:'Plan de pagos',line1:`${cliName(loan.cliente_id)}  ·  Préstamo ${loan.transaccion}`,line2:`Calculado al ${asof}`,
     summary:`Saldo actual ${money(p.c.saldo)}   ·   ${freqName(o)}   ·   ${p.n} ${p.n===1?'pago':'pagos'}`,
-    summary2:`Pago por periodo ${money(p.A)}   ·   Total a pagar ${money(p.total)}`,
-    cols:planCols,rows:p.rows,boldLast:true,footer:'El último pago se ajusta para dejar el saldo en $0.00.',filename:`plan-de-pagos-${loan.transaccion}-${asof}.png`});
+    summary2:`${p.variable?'Pago base':'Pago por periodo'} ${money(p.A)}   ·   Total a pagar ${money(p.total)}`,
+    cols:planCols,rows:p.rows,boldLast:true,footer:planNote(p),filename:`plan-de-pagos-${loan.transaccion}-${asof}.png`});
 }
 
-let intSel={cli:null,loan:null}, intAsof=today(), planOpen=false, planSt={freq:'quincenal',custom:30,n:6,first:'',edited:false};
+let intSel={cli:null,loan:null}, intAsof=today(), planOpen=false, planSt={freq:'quincenal',custom:30,n:6,first:'',edited:false,pago:'',over:{}};
 function renderInt(v){
   const dl=el('datalist',{id:'dl'}); cache.cli.forEach(c=>dl.append(el('option',{value:c.nombre})));
   cache.pre.forEach(p=>dl.append(el('option',{value:p.transaccion,label:p.cliente})));
@@ -351,25 +363,33 @@ function renderInt(v){
     const fs=el('select',{},Object.entries(FREQ).map(([k,f])=>el('option',{value:k,text:f.t}))); fs.value=planSt.freq;
     const cu=el('input',{type:'number',min:'1',value:String(planSt.custom)}), cuL=el('label',{text:'Cada cuántos días'},cu);
     const nn=el('input',{type:'number',min:'1',max:'240',value:String(planSt.n)});
+    const pg=el('input',{type:'number',min:'0',step:'0.01',value:String(planSt.pago||''),placeholder:'Automático'});
     const fi=el('input',{type:'date'});
     const sync=()=>{ cuL.style.display=planSt.freq==='personal'?'block':'none'; if(!planSt.edited||!planSt.first||planSt.first<=intAsof) planSt.first=firstDefault(intAsof,planSt); fi.value=planSt.first; };
     const show=()=>{ res.replaceChildren(); const p=planPagos(loan,intAsof,planSt);
       if(p.error) return res.append(el('p',{class:'msg',text:p.error}));
+      pg.placeholder='Automático: '+money(p.A0);
       const dlb=el('button',{class:'p',text:'Descargar PNG del plan'}); dlb.onclick=()=>exportPlan(loan,p,planSt,intAsof);
-      res.append(el('p',{},[el('b',{text:`Saldo actual ${money(p.c.saldo)} · ${freqName(planSt)} · ${p.n} pagos · pago por periodo ${money(p.A)} · total ${money(p.total)}`})]),
-        table(planCols.map(c=>({h:c.h,n:c.n,f:c.f})),p.rows),el('p',{class:'mut',text:'El último pago se ajusta para dejar el saldo en $0.00.'}),dlb); };
-    fs.onchange=()=>{planSt.freq=fs.value;planSt.edited=false;sync();show();};
-    cu.oninput=()=>{planSt.custom=cu.value;planSt.edited=false;sync();show();};
-    nn.oninput=()=>{planSt.n=nn.value;show();};
-    fi.onchange=()=>{planSt.first=fi.value;planSt.edited=true;show();};
+      const rst=el('button',{text:'Restablecer pagos'}); rst.onclick=()=>{planSt.over={};planSt.pago='';pg.value='';show();};
+      const cols=planCols.map(c=>c.h==='Pago'?{h:'Pago (editable)',n:1,f:c.f,edit:r=>{
+        const i=el('input',{type:'number',min:'0',step:'0.01',value:r.pago.toFixed(2),style:'width:110px;margin:0;text-align:right'+(r.edit?';border-color:var(--p,#0f766e)':'')});
+        i.onchange=()=>{ const v=parseFloat(i.value); if(isNaN(v)||v<0){show();return;} planSt.over={...planSt.over,[r.n-1]:v}; show(); }; return i; }}:{h:c.h,n:c.n,f:c.f});
+      res.append(el('p',{},[el('b',{text:`Saldo actual ${money(p.c.saldo)} · ${freqName(planSt)} · ${p.n} pagos · ${p.variable?'pago base':'pago por periodo'} ${money(p.A)} · total ${money(p.total)}`})]),
+        table(cols,p.rows),el('p',{class:'mut',text:planNote(p)+(p.variable?'':' Puedes cambiar el pago de cualquier fila: los siguientes se recalculan hasta liquidar.')}),
+        el('div',{style:'display:flex;gap:6px;flex-wrap:wrap'},[dlb,rst])); };
+    fs.onchange=()=>{planSt.freq=fs.value;planSt.edited=false;planSt.over={};sync();show();};
+    cu.oninput=()=>{planSt.custom=cu.value;planSt.edited=false;planSt.over={};sync();show();};
+    nn.oninput=()=>{planSt.n=nn.value;planSt.over={};show();};
+    pg.oninput=()=>{planSt.pago=pg.value;planSt.over={};show();};
+    fi.onchange=()=>{planSt.first=fi.value;planSt.edited=true;planSt.over={};show();};
     sync();
     box.append(el('b',{text:'Nuevo plan de pagos (sobre el saldo actual)'}),el('label',{text:'¿Con qué frecuencia pagará?'},fs),cuL,
-      el('label',{text:'Número de pagos'},nn),el('label',{text:'Fecha del primer pago'},fi),res);
+      el('label',{text:'Número de pagos (si dejas el pago en automático)'},nn),el('label',{text:'Pago por periodo (opcional: escribe tu monto y el plan dura hasta liquidar)'},pg),el('label',{text:'Fecha del primer pago'},fi),res);
     show(); return box;
   };
   inp.onchange=()=>{ const q=inp.value.trim(); const c=cache.cli.find(x=>x.nombre===q), l=cache.pre.find(x=>x.transaccion===q);
     if(c){intSel={cli:c.id,loan:null};} else if(l){intSel={cli:l.cliente_id,loan:l.id};} else return; draw(); };
-  dt.onchange=()=>{ intAsof=dt.value||today(); planSt.edited=false; draw(); };
+  dt.onchange=()=>{ intAsof=dt.value||today(); planSt.edited=false; planSt.over={}; draw(); };
   draw();
 }
 function field(label,id,type='text',extra={}){ return el('label',{text:label},el('input',{id,type,...extra})); }
