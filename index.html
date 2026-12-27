@@ -16,7 +16,7 @@
   main{padding:12px;max-width:1000px;margin:auto}
   .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
   .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
-  .kpi{margin:0}.kpi b{display:block;font-size:20px;margin-top:2px}.kpi span{color:var(--mut);font-size:13px}
+  .kpi{margin:0}.kpi b{display:block;font-size:18px;margin-top:2px;overflow-wrap:anywhere}.kpi span{color:var(--mut);font-size:13px}
   table{width:100%;border-collapse:collapse} th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
   th{color:var(--mut);font-weight:600} th.s{cursor:pointer;user-select:none;white-space:nowrap} th.s:hover{color:var(--fg,#111)}
   tr.flt th{padding:2px 4px} tr.flt input{margin:0;padding:5px 6px;font-size:12px;font-weight:400;min-width:70px}
@@ -45,7 +45,7 @@
   <header><b>Créditos</b><button class="l" style="color:#fff" id="out">Salir</button></header>
   <nav id="tabs">
     <button data-t="dash" class="on">Resumen</button><button data-t="pre">Préstamos</button>
-    <button data-t="cli">Clientes</button><button data-t="pag">Movimientos</button><button data-t="new">+ Nuevo</button><button data-t="int">Intereses</button><button data-t="cha">Gráficas</button><button data-t="ins">Insights</button><button data-t="nif">NIIF</button><button data-t="nin">Insights NIIF</button><button data-t="exp">Exportar</button><button data-t="sec">Seguridad</button>
+    <button data-t="cli">Clientes</button><button data-t="pag">Movimientos</button><button data-t="new">+ Nuevo</button><button data-t="int">Intereses</button><button data-t="cha">Gráficas</button><button data-t="ins">Insights</button><button data-t="nif">NIIF</button><button data-t="nin">Insights NIIF</button><button data-t="rnd">Rendimiento</button><button data-t="exp">Exportar</button><button data-t="sec">Seguridad</button>
   </nav>
   <main id="view"></main>
 </div>
@@ -53,8 +53,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 // ====== CONFIG: paste your values from Supabase > Project Settings > API ======
-const SUPABASE_URL = "https://zeetfnjbfkadpyoxpnqr.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_n8tzT3AwY1_El0Dv9ebVgQ_2r4H8siL";   // anon/public key ONLY, never the service_role key
+const SUPABASE_URL = "https://YOUR-PROJECT.supabase.co";
+const SUPABASE_ANON_KEY = "YOUR-ANON-PUBLIC-KEY";   // anon/public key ONLY, never the service_role key
 // ==============================================================================
 
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -164,14 +164,14 @@ function dtable(cols, rows, o={}){
 }
 // ---- Resumen period ----
 let rs={preset:'all',d1:'',d2:''};
-function rsRange(){ const T=today(), y=+T.slice(0,4), mo=+T.slice(5,7), p=rs.preset;
+function rsRange(o=rs){ const T=today(), y=+T.slice(0,4), mo=+T.slice(5,7), p=o.preset;
   const ms=(yy,m)=>`${yy}-${String(m).padStart(2,'0')}-01`, me=(yy,m)=>addDays(ms(m===12?yy+1:yy,m===12?1:m+1),-1);
   if(p==='all') return ['',T]; if(p==='mes') return [ms(y,mo),T];
   if(p==='mesant'){ const a=addMonths(ms(y,mo),-1); return [a,addDays(ms(y,mo),-1)]; }
   if(p==='trim'){ const q=Math.floor((mo-1)/3)*3+1; return [ms(y,q),T]; }
   if(p==='anio') return [ms(y,1),T]; if(p==='anioant') return [ms(y-1,1),`${y-1}-12-31`];
   if(p==='12m') return [addDays(addMonths(T,-12),1),T];
-  return [rs.d1||'',rs.d2||T]; }
+  return [o.d1||'',o.d2||T]; }
 function rsStats(d1,d2){ let des=0,cob=0,nl=0; const cl=new Set(); const ix=pagIdx();
   cache.pre.forEach(l=>{ if((!d1||l.fecha>=d1)&&l.fecha<=d2){ des+=loanImporte(l); nl++; } });
   cache.pag.forEach(p=>{ if((d1&&p.fecha<d1)||p.fecha>d2) return; const x=+p.importe; if(x<0) des-=x; else { cob+=x; const l=loanById(p.prestamo_id); if(l.cliente_id!=null) cl.add(l.cliente_id); } });
@@ -224,6 +224,7 @@ function render(){
   if (tab==='ins') renderInsights(v);
   if (tab==='nif') renderNiif(v);
   if (tab==='nin') renderNiifIns(v);
+  if (tab==='rnd') renderPerf(v);
   if (tab==='exp') renderExp(v);
   if (tab==='sec') renderSec(v);
 }
@@ -780,6 +781,96 @@ function renderNiifIns(v){
 }
 // bars only make sense for non-negative series; otherwise use lines
 function chartOrLine(lab,series){ return series.every(s=>s.values.every(x=>x>=0))?chartSvg({labels:lab,series}):lineSvg({labels:lab,lines:series}); }
+// ---- Rendimiento (ROI, múltiplos, TIR) ----
+let pf={scope:'all',cli:'',loan:'',preset:'all',d1:'',d2:'',freq:'auto'};
+function xirr(fl){ if(fl.length<2) return null; let t0=fl[0][0]; fl.forEach(f=>{ if(f[0]<t0) t0=f[0]; });
+  const pts=fl.map(f=>[dayDiff(t0,f[0])/365,f[1]]); if(!pts.some(p=>p[1]<-0.005)||!pts.some(p=>p[1]>0.005)) return null;
+  const npv=x=>pts.reduce((q,p)=>q+p[1]*Math.exp(-x*p[0]),0); const dx=0.02; let lo=null,hi=null,a=0;
+  const chk=(x0,x1)=>{ const f0=npv(x0), f1=npv(x1); if(isFinite(f0)&&isFinite(f1)&&f0*f1<=0){ lo=x0; hi=x1; a=f0; return true; } return false; };
+  for(let i=1;i<=470&&lo===null;i++){ if(chk((i-1)*dx,i*dx)) break; if(i<=150&&chk(-i*dx,-(i-1)*dx)) break; } if(lo===null) return null;
+  for(let i=0;i<100;i++){ const m=(lo+hi)/2, f=npv(m); if(f*a>0) lo=m; else hi=m; } return Math.exp((lo+hi)/2)-1; }
+function perf(loans,d1,d2){
+  const ix=pagIdx(), st=d1?addDays(d1,-1):null; const fl=[]; let des=0,cob=0,capS=0,capE=0,cumS=0,cumE=0,intrS=0,intrE=0,favS=0,favE=0,tw=0,td=0,n=0,last=null,first=null;
+  const cum=c=>c.rows.reduce((q,r)=>q+r.interes,0);
+  loans.forEach(l=>{ const a=loanImporte(l); tw+=a*(+l.tia); td+=a;
+    if(l.fecha<=d2&&(!d1||l.fecha>=d1)){ des+=a; fl.push([l.fecha,-a]); n++; }
+    (ix.get(l.id)||[]).forEach(p=>{ if(p.fecha>d2||(d1&&p.fecha<d1)) return; const x=+p.importe; fl.push([p.fecha,x]); if(x<0) des-=x; else { cob+=x; if(!last||p.fecha>last) last=p.fecha; } });
+    if(l.fecha<=d2){ const c=calcLoan(l,d2); capE+=c.cap; intrE+=c.intr; favE+=c.favor; cumE+=cum(c); }
+    if(st&&l.fecha<=st){ const c=calcLoan(l,st); capS+=c.cap; intrS+=c.intr; favS+=c.favor; cumS+=cum(c); } });
+  const dev=cumE-cumS, intPaid=intrS+dev-intrE;
+  const open=d1&&capS>0.005?[[d1,-capS]]:[], endv=capE>0.005?[[d2,capE]]:[];
+  const tirCap=xirr(fl.concat(open,endv)), tirCash=xirr(fl);
+  const net=des>0?fl.slice().sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:a[1]-b[1]):[]; let run=open.length?-capS:0, pay=null, f0=open.length?d1:null;
+  net.forEach(f=>{ if(f0===null&&f[1]<0) f0=f[0]; run+=f[1]; if(pay===null&&f0!==null&&run>=-0.005&&f[1]>0) pay=f[0]; });
+  const base=capS+des, days=dayDiff(d1||(net[0]?net[0][0]:d2),d2)+1;
+  return {n,des,cob,neto:cob-des,mult:des>0?cob/des:null,roi:des>0?(cob-des)/des:null,roiAdj:base>0?(cob+capE-capS-des)/base:null,tirCap,tirCash,capS,capE,dev,intPaid,intPend:intrE,favE,
+    tia:td>0?tw/td:null,pay,payDays:pay&&f0?dayDiff(f0,pay):null,days,last,fl,base,ret:null}; }
+function perfSeries(loans,d1,d2,P){ const fl=P.fl; if(!fl.length&&!loans.length) return null;
+  const first=d1||fl.reduce((m,f)=>f[0]<m?f[0]:m,fl.length?fl[0][0]:d2); const months=Math.max(1,Math.round(dayDiff(first,d2)/30.4));
+  let fq=pf.freq==='auto'?(months<=24?'m':months<=72?'q':'y'):({mensual:'m',trimestral:'q',anual:'y'})[pf.freq]; const step=fq==='m'?1:fq==='q'?3:12;
+  const key=f=>{ const y=f.slice(0,4), m=+f.slice(5,7); return fq==='m'?f.slice(0,7):fq==='q'?`${y}-T${Math.floor((m-1)/3)+1}`:y; };
+  const y0=+first.slice(0,4), m0=+first.slice(5,7); let cur=fq==='y'?`${y0}-01-01`:fq==='q'?`${y0}-${p2(Math.floor((m0-1)/3)*3+1)}-01`:`${y0}-${p2(m0)}-01`;
+  const B=[]; while(cur<=d2&&B.length<400){ const e=addDays(addMonths(cur,step),-1); B.push({k:key(cur),end:e>d2?d2:e,des:0,cob:0}); cur=addMonths(cur,step); }
+  const ix=new Map(B.map((b,i)=>[b.k,i])); fl.forEach(f=>{ const i=ix.get(key(f[0])); if(i==null) return; if(f[1]<0) B[i].des-=f[1]; else B[i].cob+=f[1]; });
+  let cd=0,cc=0; B.forEach(b=>{ cd+=b.des; cc+=b.cob; b.cd=cd; b.cc=cc; b.cap=loans.reduce((q,l)=>l.fecha<=b.end?q+calcLoan(l,b.end).cap:q,0); }); return B; }
+function renderPerf(v){
+  const redo=()=>{ v.replaceChildren(); renderPerf(v); }, E=x=>x==null||!isFinite(x), pc=(x,d=1)=>E(x)?'n/d':x>100?'>10,000%':(x*100).toFixed(d)+'%', mx=x=>E(x)?'n/d':x.toFixed(2)+'×';
+  const sc=el('select'); [['all','Toda la cartera'],['cli','Un cliente'],['loan','Una transacción']].forEach(([k,t])=>sc.append(el('option',{value:k,text:t}))); sc.value=pf.scope;
+  const pr=el('select'); [['all','Todo el historial'],['mes','Este mes'],['mesant','Mes anterior'],['trim','Este trimestre'],['anio','Este año'],['anioant','Año anterior'],['12m','Últimos 12 meses'],['custom','Personalizado']].forEach(([k,t])=>pr.append(el('option',{value:k,text:t}))); pr.value=pf.preset;
+  const [d1,d2]=rsRange(pf), i1=el('input',{type:'date'}), i2=el('input',{type:'date'}); i1.value=d1; i2.value=d2;
+  const fq=el('select'); [['auto','Automática'],['mensual','Mensual'],['trimestral','Trimestral'],['anual','Anual']].forEach(([k,t])=>fq.append(el('option',{value:k,text:t}))); fq.value=pf.freq;
+  sc.onchange=()=>{ pf.scope=sc.value; redo(); }; pr.onchange=()=>{ pf.preset=pr.value; if(pf.preset==='custom'){ pf.d1=d1; pf.d2=d2; } redo(); };
+  i1.onchange=i2.onchange=()=>{ pf.preset='custom'; pf.d1=i1.value; pf.d2=i2.value||today(); redo(); }; fq.onchange=()=>{ pf.freq=fq.value; redo(); };
+  const ctl=[el('label',{text:'Analizar'},sc)]; let msg='', loans=cache.pre, title='Toda la cartera';
+  if(pf.scope==='cli'||pf.scope==='loan'){ const dl=el('datalist',{id:'pfdl'}), inp=el('input',{list:'pfdl',placeholder:pf.scope==='cli'?'Escribe o elige el nombre del cliente…':'Escribe o elige el número de transacción…',value:pf.scope==='cli'?pf.cli:pf.loan});
+    if(pf.scope==='cli') [...cache.cli].sort((a,b)=>a.nombre.localeCompare(b.nombre,'es')).forEach(c=>dl.append(el('option',{value:c.nombre})));
+    else [...cache.pre].sort((a,b)=>a.fecha<b.fecha?1:-1).forEach(l=>dl.append(el('option',{value:l.transaccion,label:`${l.cliente} · ${l.fecha}`})));
+    inp.onchange=()=>{ if(pf.scope==='cli') pf.cli=inp.value.trim(); else pf.loan=inp.value.trim(); redo(); }; ctl.push(el('label',{text:pf.scope==='cli'?'Cliente':'Transacción'},[inp,dl]));
+    const q=(pf.scope==='cli'?pf.cli:pf.loan).toLowerCase();
+    if(pf.scope==='cli'){ const c=cache.cli.find(x=>x.nombre.toLowerCase()===q); if(c){ loans=cache.pre.filter(l=>l.cliente_id===c.id); title='Cliente: '+c.nombre; } else loans=null; }
+    else { const l=cache.pre.find(x=>String(x.transaccion).toLowerCase()===q); if(l){ loans=[l]; title=`Transacción ${l.transaccion} · ${l.cliente}`; } else loans=null; }
+    if(!loans) msg=q?'No encontré ese '+(pf.scope==='cli'?'cliente':'número de transacción')+'. Elige uno de la lista.':'Elige '+(pf.scope==='cli'?'un cliente':'una transacción')+' para ver su rendimiento.'; }
+  ctl.push(el('label',{text:'Periodo'},pr),el('label',{text:'Desde'},i1),el('label',{text:'Hasta'},i2),el('label',{text:'Frecuencia de las gráficas'},fq));
+  v.append(el('div',{class:'card'},[el('b',{text:'Rendimiento financiero'}),...ctl,el('p',{class:'mut',text:`Los intereses usan el método: ${METHODS[METHOD]}.`})]));
+  if(msg) return v.append(el('p',{class:'msg',text:msg})); if(d1&&d1>d2) return v.append(el('p',{class:'msg',text:'La fecha "Desde" es posterior a "Hasta".'}));
+  const P=perf(loans,d1,d2), sub=`${title} · ${d1||'origen'} a ${d2}`;
+  const K=(l,m,x)=>el('div',{class:'card kpi'},[el('span',{text:l}),el('b',{text:m}),x?el('span',{text:x}):'']);
+  const cls=(x)=>E(x)?'':x<0?'bad':'ok';
+  v.append(el('h3',{text:title}),el('div',{class:'kpis'},[K('Capital colocado',money(P.des),`${P.n} ${P.n===1?'préstamo nuevo':'préstamos nuevos'} en el periodo`),K('Cobrado',money(P.cob)),K('Neto de efectivo',money(P.neto),'cobrado − colocado'),
+    K('Múltiplo de efectivo',mx(P.mult),'cobrado ÷ colocado'),K('ROI de efectivo',pc(P.roi),'(cobrado − colocado) ÷ colocado'),
+    K('ROI con capital pendiente',pc(P.roiAdj),'suma el capital que aún falta cobrar'),K('TIR anual con capital pendiente',pc(P.tirCap),'rendimiento efectivo anual'),K('TIR anual solo efectivo',pc(P.tirCash),'sin valor final'),
+    K('Interés devengado',money(P.dev),'generado en el periodo'),K('Interés cobrado',money(P.intPaid)),K('Interés pendiente al cierre',money(P.intPend),'no incluido en el ROI'),K('Capital pendiente al cierre',money(P.capE),P.capS>0?`al inicio: ${money(P.capS)}`:''),
+    K('TIA contractual promedio',pc(P.tia,0),'ponderada por capital'),K('Recuperación del capital',P.pay?`${P.payDays} días`:'aún no',P.pay?`el ${P.pay}`:'cobrado acumulado < colocado'),K('Último cobro',P.last||'nunca')]));
+  const bullets=[]; if(P.des>0) bullets.push(`Por cada $1 colocado en el periodo has cobrado $${(P.cob/P.des).toFixed(2)}.`);
+  if(!E(P.tirCap)&&!E(P.tia)) bullets.push(`La TIR con capital pendiente (${pc(P.tirCap)}) contra la TIA contractual (${pc(P.tia,0)}): ${P.tirCap<P.tia*0.6?'el rendimiento real está muy por debajo de la tasa pactada, es señal de mora o de intereses no cobrados.':P.tirCap<P.tia?'el rendimiento real queda por debajo de la tasa pactada.':'el rendimiento real alcanza o supera la tasa pactada.'}`);
+  if(P.intPend>P.capE&&P.capE>0) bullets.push(`El interés pendiente (${money(P.intPend)}) supera al capital pendiente (${money(P.capE)}): ese interés es devengado, no cobrado, y puede no ser recuperable.`);
+  if(!E(P.roiAdj)&&P.roiAdj<0) bullets.push('El ROI con capital pendiente es negativo: en el periodo se cobró menos de lo que se colocó y el capital pendiente no lo compensa.');
+  if(P.dev>0) bullets.push(`Se ha cobrado ${pc(P.intPaid/P.dev,0)} del interés devengado en el periodo.`);
+  if(bullets.length) v.append(el('div',{class:'card'},[el('b',{text:'Lectura'}),el('ul',{},bullets.map(t=>el('li',{text:t})))]));
+  const B=perfSeries(loans,d1,d2,P);
+  if(B&&B.length){ const lab=B.map(b=>b.k), out=v.appendChild(el('div'));
+    const add=(t,note,svg,f)=>{ const h=el('div'); h.innerHTML=svg; const b=el('button',{class:'p',text:'Descargar PNG',style:'margin-top:6px'}); b.onclick=()=>svgPng(svg,t,sub,f+'-'+d2+'.png'); out.append(el('div',{class:'card'},[el('b',{text:t}),el('div',{class:'mut',text:note}),h,b])); };
+    add('Colocado vs cobrado por periodo','Flujos de cada periodo.',chartSvg({labels:lab,series:[{name:'Colocado',color:'#f59e0b',values:B.map(b=>b.des)},{name:'Cobrado',color:'#0f766e',values:B.map(b=>b.cob)}]}),'rend-flujos');
+    add('Acumulado: colocado, cobrado y neto','Suma desde el inicio del periodo.',lineSvg({labels:lab,lines:[{name:'Colocado acumulado',color:'#f59e0b',values:B.map(b=>b.cd)},{name:'Cobrado acumulado',color:'#0f766e',values:B.map(b=>b.cc)},{name:'Neto acumulado',color:'#7c3aed',values:B.map(b=>b.cc-b.cd)}]}),'rend-acumulado');
+    add('ROI de efectivo acumulado (%)','(cobrado acumulado − colocado acumulado) ÷ colocado acumulado.',lineSvg({pct:1,labels:lab,lines:[{name:'ROI de efectivo acumulado',color:'#2563eb',values:B.map(b=>b.cd>0?(b.cc-b.cd)/b.cd*100:0)}]}),'rend-roi');
+    add('Capital en circulación al cierre de cada periodo','Capital pendiente de cobro (sin intereses).',lineSvg({labels:lab,lines:[{name:'Capital pendiente',color:'#dc2626',values:B.map(b=>b.cap)}]}),'rend-capital'); }
+  if(pf.scope!=='loan'){ const by=new Map(); loans.forEach(l=>{ const k=pf.scope==='all'?l.cliente_id:l.id; if(!by.has(k)) by.set(k,[]); by.get(k).push(l); });
+    const R=[...by.values()].map(g=>({g,P:perf(g,d1,d2)})).filter(x=>x.P.des>0||x.P.cob>0||x.P.capS>0||x.P.capE>0).map(x=>({name:pf.scope==='all'?x.g[0].cliente:x.g[0].transaccion,sub:pf.scope==='all'?'':x.g[0].fecha,g:x.g[0],...x.P}));
+    const pv=x=>E(x)?null:x*100, sh=x=>({n:1,sum:0}); 
+    v.append(el('div',{class:'card'},[el('b',{text:pf.scope==='all'?'Rendimiento por cliente':'Rendimiento por transacción'}),
+      dtable([{h:pf.scope==='all'?'Cliente':'Transacción',f:r=>r.name,link:r=>{ if(pf.scope==='all'){ pf.scope='cli'; pf.cli=r.g.cliente; } else { pf.scope='loan'; pf.loan=r.g.transaccion; } redo(); window.scrollTo(0,0); }},
+        ...(pf.scope==='all'?[{h:'Préstamos',n:1,f:r=>cache.pre.filter(l=>l.cliente_id===r.g.cliente_id).length,v:r=>cache.pre.filter(l=>l.cliente_id===r.g.cliente_id).length}]:[{h:'Fecha',d:1,f:r=>r.sub}]),
+        {h:'Colocado',n:1,sum:1,f:r=>money(r.des),v:r=>r.des},{h:'Cobrado',n:1,sum:1,f:r=>money(r.cob),v:r=>r.cob},{h:'Neto',n:1,sum:1,f:r=>money(r.neto),v:r=>r.neto,cls:r=>r.neto<0?'bad':'ok'},
+        {h:'Múltiplo',n:1,f:r=>mx(r.mult),v:r=>E(r.mult)?null:r.mult},{h:'ROI efectivo',n:1,f:r=>pc(r.roi),v:r=>pv(r.roi),cls:r=>cls(r.roi)},{h:'ROI c/capital pend.',n:1,f:r=>pc(r.roiAdj),v:r=>pv(r.roiAdj),cls:r=>cls(r.roiAdj)},
+        {h:'TIR anual',n:1,f:r=>pc(r.tirCap),v:r=>pv(r.tirCap)},{h:'Capital pendiente',n:1,sum:1,f:r=>money(r.capE),v:r=>r.capE},{h:'Interés pendiente',n:1,sum:1,f:r=>money(r.intPend),v:r=>r.intPend}],R),
+      el('p',{class:'mut',text:'Haz clic en un nombre o transacción para analizarlo solo. Filtros: >1000, <=500, 10..50.'})])); }
+  v.append(el('div',{class:'card'},[el('b',{text:'Cómo leer estas métricas'}),el('ul',{},[
+    'Múltiplo de efectivo = cobrado ÷ colocado. 1.30× significa que por cada $1 colocado se cobraron $1.30.',
+    'ROI de efectivo = (cobrado − colocado) ÷ colocado. Solo cuenta efectivo, sin intereses pendientes.',
+    'ROI con capital pendiente suma el capital que falta cobrar y resta el que ya existía al inicio del periodo. Es la medida más justa en periodos parciales.',
+    'TIR anual = tasa efectiva anual que iguala los desembolsos y cobros con fecha (con el capital pendiente como valor final y el inicial como inversión). Compárala con la TIA contractual.',
+    'En un periodo corto, un solo préstamo puede dar un ROI negativo o una TIR enorme por el calendario de cobros; mira el historial completo para evaluar un préstamo.'].map(t=>el('li',{text:t})))]));
+}
 // ---- Export CSV ----
 function toCsv(cols,rows){
   const q=x=>{ if(x==null) return ''; const t=String(x); return /[",\n\r;]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t; };
