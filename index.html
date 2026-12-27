@@ -43,7 +43,7 @@
   <header><b>Créditos</b><button class="l" style="color:#fff" id="out">Salir</button></header>
   <nav id="tabs">
     <button data-t="dash" class="on">Resumen</button><button data-t="pre">Préstamos</button>
-    <button data-t="cli">Clientes</button><button data-t="pag">Movimientos</button><button data-t="new">+ Nuevo</button><button data-t="int">Intereses</button><button data-t="exp">Exportar</button><button data-t="sec">Seguridad</button>
+    <button data-t="cli">Clientes</button><button data-t="pag">Movimientos</button><button data-t="new">+ Nuevo</button><button data-t="int">Intereses</button><button data-t="cha">Gráficas</button><button data-t="ins">Insights</button><button data-t="exp">Exportar</button><button data-t="sec">Seguridad</button>
   </nav>
   <main id="view"></main>
 </div>
@@ -51,14 +51,14 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 // ====== CONFIG: paste your values from Supabase > Project Settings > API ======
-const SUPABASE_URL = "https://zeetfnjbfkadpyoxpnqr.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_n8tzT3AwY1_El0Dv9ebVgQ_2r4H8siL";   // anon/public key ONLY, never the service_role key
+const SUPABASE_URL = "https://YOUR-PROJECT.supabase.co";
+const SUPABASE_ANON_KEY = "YOUR-ANON-PUBLIC-KEY";   // anon/public key ONLY, never the service_role key
 // ==============================================================================
 
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = s => document.querySelector(s);
 const money = n => Number(n||0).toLocaleString('es-MX',{style:'currency',currency:'MXN'});
-const today = () => new Date().toISOString().slice(0,10);
+const today = () => new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
 const sum = (a,k) => a.reduce((s,x)=>s+ +x[k],0);
 const el = (tag, props={}, kids=[]) => { const e=document.createElement(tag);
   for (const [k,v] of Object.entries(props)) k==='text'?e.textContent=v:k==='class'?e.className=v:e.setAttribute(k,v);
@@ -161,6 +161,8 @@ function render(){
   }
   if (tab==='new') renderForms(v);
   if (tab==='int') renderInt(v);
+  if (tab==='cha') renderCharts(v);
+  if (tab==='ins') renderInsights(v);
   if (tab==='exp') renderExp(v);
   if (tab==='sec') renderSec(v);
 }
@@ -218,8 +220,10 @@ function accrue(cap,intr,tia,dias){
 const methodNote=()=>({simple_cap:'Interés simple diario solo sobre el capital.',simple_saldo:'El interés no pagado también genera interés (simple diario sobre el saldo adeudado).',diario:'Interés compuesto diario sobre el saldo adeudado.',continuo:'Interés compuesto continuo sobre el saldo adeudado, e^(TIA·t).'})[METHOD];
 const BASIS=360, r2=n=>Math.round(n*100)/100;
 const dayDiff=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/86400000);
+let _pr=null,_pl=-1,_pm=null;
+function pagIdx(){ if(_pr!==cache.pag||_pl!==cache.pag.length){ _pm=new Map(); cache.pag.forEach(p=>{ if(!_pm.has(p.prestamo_id)) _pm.set(p.prestamo_id,[]); _pm.get(p.prestamo_id).push(p); }); _pr=cache.pag; _pl=cache.pag.length; } return _pm; }
 function calcLoan(loan,asof){
-  const all=cache.pag.filter(p=>p.prestamo_id===loan.id);
+  const all=pagIdx().get(loan.id)||[];
   const extraAll=all.filter(p=>p.importe<0).reduce((s,p)=>s-p.importe,0);
   let cap=r2(+loan.desembolsado-extraAll), intr=0, favor=0, last=loan.fecha; const tia=Math.max(+loan.tia||0,0);
   const rows=[{fecha:loan.fecha,concepto:'Préstamo inicial',dias:0,interes:0,mov:cap,cap,intr:0,favor:0,saldo:cap}];
@@ -410,6 +414,162 @@ function renderInt(v){
 function field(label,id,type='text',extra={}){ return el('label',{text:label},el('input',{id,type,...extra})); }
 function saveBtn(label,msg,fn){ const b=el('button',{class:'p',text:label}); b.onclick=async()=>{ msg.className='msg'; msg.textContent='';
   const err=await fn(); if(err){msg.textContent=err;} else {msg.className='ok'; msg.textContent='✔ Guardado'; await load();} }; return b; }
+// ---- Periods, charts and insights ----
+const lastDay=(y,m)=>new Date(Date.UTC(y,m,0)).getUTCDate(), p2=n=>String(n).padStart(2,'0');
+const FREQS={semanal:'Semanal',mensual:'Mensual',trimestral:'Trimestral',anual:'Anual'};
+function bucket(freq,iso){
+  const y=+iso.slice(0,4), m=+iso.slice(5,7);
+  if(freq==='semanal'){ const dow=(new Date(iso+'T00:00:00Z').getUTCDay()+6)%7, st=addDays(iso,-dow); return {start:st,end:addDays(st,6),label:st.slice(2)}; }
+  if(freq==='trimestral'){ const q=Math.floor((m-1)/3), m0=q*3+1, m1=q*3+3; return {start:`${y}-${p2(m0)}-01`,end:`${y}-${p2(m1)}-${lastDay(y,m1)}`,label:`${y}-T${q+1}`}; }
+  if(freq==='anual') return {start:`${y}-01-01`,end:`${y}-12-31`,label:String(y)};
+  return {start:`${y}-${p2(m)}-01`,end:`${y}-${p2(m)}-${lastDay(y,m)}`,label:`${y}-${p2(m)}`};
+}
+const prevBucket=(freq,b)=>bucket(freq,addDays(b.start,-1));
+function bucketList(freq,from,to){ const out=[]; let b=bucket(freq,from); while(b.start<=to&&out.length<200){ out.push(b); b=bucket(freq,addDays(b.end,1)); } return out; }
+const capE=b=>b.end>today()?today():b.end;
+function loanImporte(l){ const ex=(pagIdx().get(l.id)||[]).filter(p=>+p.importe<0).reduce((s,p)=>s-p.importe,0); return r2(+l.desembolsado-ex); }
+function snapshot(e){ let cap=0,intr=0,n=0; cache.pre.forEach(l=>{ if(l.fecha>e) return; const c=calcLoan(l,e); cap+=c.cap; intr+=c.intr; if(c.saldo>1) n++; }); return {cap:r2(cap),intr:r2(intr),n}; }
+function flows(b){ const e=capE(b); let des=0,cob=0,newN=0,clis=new Set();
+  cache.pag.forEach(p=>{ if(p.fecha>=b.start&&p.fecha<=e){ if(+p.importe<0) des-=+p.importe; else { cob+=+p.importe; const l=loanById(p.prestamo_id); if(l.cliente_id) clis.add(l.cliente_id); } } });
+  cache.pre.forEach(l=>{ if(l.fecha>=b.start&&l.fecha<=e){ des+=loanImporte(l); newN++; } });
+  return {des:r2(des),cob:r2(cob),newN,clis:clis.size}; }
+const fmtL=v=>{ const a=Math.abs(v), sg=v<0?'-':''; return sg+(a>=1e6?'$'+(a/1e6).toFixed(2)+'M':a>=1e4?'$'+(a/1e3).toFixed(0)+'k':a>=1e3?'$'+(a/1e3).toFixed(1)+'k':'$'+Math.round(a)); };
+const dlab=(x,y,txt,col,rot,fs)=>rot?`<text transform="translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(-90)" font-size="${fs}" fill="${col}" text-anchor="start" dominant-baseline="middle">${txt}</text>`:`<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${fs}" fill="${col}" text-anchor="middle">${txt}</text>`;
+const fmtK=v=>{ const a=Math.abs(v); return (v<0?'-':'')+(a>=1e6?'$'+(a/1e6).toFixed(a>=1e7?0:1)+'M':a>=1e3?'$'+Math.round(a/1e3)+'k':'$'+Math.round(a)); };
+function chartSvg(o){ // {labels,series:[{name,color,values}],line:{name,color,values}|null,w,h}
+  const W=o.w||680,H=o.h||260,L=52,R=o.line?52:12,T=10,B=28, n=o.labels.length, bw=(W-L-R)/Math.max(1,n);
+  const slot=bw/(o.series.length), rot=slot<34, lfs=slot<12?7:9, mx=Math.max(1,...o.series.flatMap(s=>s.values))*(rot?1.22:1.12), mx2=o.line?Math.max(1,...o.line.values)*1.12:1, ph=H-T-B, k=o.series.length;
+  let g=''; for(let t=0;t<=4;t++){ const v=mx*t/4, y=T+ph-(v/mx)*ph; g+=`<line x1="${L}" x2="${W-R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#e5e7eb"/><text x="${L-6}" y="${(y+3).toFixed(1)}" font-size="10" fill="#6b7280" text-anchor="end">${fmtK(v)}</text>`;
+    if(o.line) g+=`<text x="${W-R+6}" y="${(y+3).toFixed(1)}" font-size="10" fill="${o.line.color}">${fmtK(mx2*t/4)}</text>`; }
+  const step=Math.ceil(n/13);
+  o.series.forEach((s,j)=>s.values.forEach((v,i)=>{ const h=Math.max(0,v/mx*ph), x=L+i*bw+bw*.12+j*(bw*.76/k), w=bw*.76/k;
+    g+=`<rect x="${x.toFixed(1)}" y="${(T+ph-h).toFixed(1)}" width="${Math.max(1,w-1).toFixed(1)}" height="${h.toFixed(1)}" fill="${s.color}" rx="1.5"><title>${o.labels[i]} · ${s.name}: ${money(v)}</title></rect>`;
+    if(v!==0) g+=dlab(rot?x+w/2:x+w/2-0.5, T+ph-h-(rot?3:4), fmtL(v), '#374151', rot, lfs); }));
+  o.labels.forEach((l,i)=>{ if(i%step===0||(i===n-1&&(n-1)%step>=step*0.6)) g+=`<text x="${(L+i*bw+bw/2).toFixed(1)}" y="${H-10}" font-size="10" fill="#6b7280" text-anchor="middle">${l}</text>`; });
+  if(o.line){ const pts=o.line.values.map((v,i)=>`${(L+i*bw+bw/2).toFixed(1)},${(T+ph-v/mx2*ph).toFixed(1)}`).join(' ');
+    g+=`<polyline points="${pts}" fill="none" stroke="${o.line.color}" stroke-width="2"/>`;
+    o.line.values.forEach((v,i)=>{ g+=`<circle cx="${(L+i*bw+bw/2).toFixed(1)}" cy="${(T+ph-v/mx2*ph).toFixed(1)}" r="2.4" fill="${o.line.color}"><title>${o.labels[i]} · ${o.line.name}: ${money(v)}</title></circle>`;
+      g+=dlab(L+i*bw+bw/2, T+ph-v/mx2*ph-(bw<34?6:7), fmtL(v), o.line.color, bw<34, bw<12?7:9); }); }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" font-family="Inter,Arial,sans-serif"><rect width="${W}" height="${H}" fill="#fff"/>${g}</svg>`;
+}
+function lineSvg(o){ // {labels,lines:[{name,color,values,axis:'l'|'r'}]}
+  const W=o.w||680,H=o.h||260,hasR=o.lines.some(l=>l.axis==='r'),L=56,R=hasR?56:30,T=10,B=28,n=o.labels.length,ph=H-T-B,pw=W-L-R;
+  const rng=ax=>{ const v=o.lines.filter(l=>(l.axis||'l')===ax).flatMap(l=>l.values); if(!v.length) return null; let mn=Math.min(0,...v),mx=Math.max(0,...v); if(mx===mn) mx=mn+1; const pt=(mx-mn)*.3, pb=(mx-mn)*.1; return {mn:mn<0?mn-pb:0,mx:mx>0?mx+pt:0}; };
+  const rg={l:rng('l'),r:rng('r')};
+  if(rg.l&&rg.r){ // el cero queda a la misma altura en los dos ejes
+    const fr=q=>(0-q.mn)/(q.mx-q.mn), f=Math.max(fr(rg.l),fr(rg.r));
+    ['l','r'].forEach(k=>{ const q=rg[k]; if(fr(q)<f-1e-9){ q.mn=f>=1?q.mn:-f*q.mx/(1-f); } else if(fr(q)>f+1e-9&&f>0){ q.mx=-q.mn*(1-f)/f; } else if(f===0){ q.mn=0; } }); }
+  const X=i=>L+(n===1?pw/2:i*pw/(n-1)), Y=(v,ax)=>{ const r=rg[ax]; return T+ph-(v-r.mn)/(r.mx-r.mn)*ph; };
+  let g=''; const ref=rg.l; for(let t=0;t<=4;t++){ const v=ref.mn+(ref.mx-ref.mn)*t/4, y=Y(v,'l'); g+=`<line x1="${L}" x2="${W-R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#e5e7eb"/><text x="${L-6}" y="${(y+3).toFixed(1)}" font-size="10" fill="#6b7280" text-anchor="end">${fmtK(v)}</text>`;
+    if(hasR){ const c=o.lines.find(l=>l.axis==='r'), v2=rg.r.mn+(rg.r.mx-rg.r.mn)*t/4; g+=`<text x="${W-R+6}" y="${(T+ph-t/4*ph+3).toFixed(1)}" font-size="10" fill="${c.color}">${fmtK(v2)}</text>`; } }
+  const z=Y(0,'l'); g+=`<line x1="${L}" x2="${W-R}" y1="${z.toFixed(1)}" y2="${z.toFixed(1)}" stroke="#9ca3af" stroke-dasharray="4 3"/>`;
+  const step=Math.ceil(n/13); o.labels.forEach((l,i)=>{ if(i%step===0||(i===n-1&&(n-1)%step>=step*0.6)) g+=`<text x="${X(i).toFixed(1)}" y="${H-10}" font-size="10" fill="#6b7280" text-anchor="middle">${l}</text>`; });
+  o.lines.forEach(l=>{ const ax=l.axis||'l', pts=l.values.map((v,i)=>`${X(i).toFixed(1)},${Y(v,ax).toFixed(1)}`).join(' ');
+    g+=`<polyline points="${pts}" fill="none" stroke="${l.color}" stroke-width="2.2" stroke-linejoin="round"/>`;
+    const sp=n>1?pw/(n-1):pw, rot=sp<34, fs=sp<12?7:9;
+    l.values.forEach((v,i)=>{ if(n<=120) g+=`<circle cx="${X(i).toFixed(1)}" cy="${Y(v,ax).toFixed(1)}" r="2.6" fill="${l.color}"><title>${o.labels[i]} · ${l.name}: ${money(v)}</title></circle>`;
+      g+=dlab(X(i), Y(v,ax)-(rot?7:8), fmtL(v), l.color==='#0f766e'?'#0b5e57':'#5b21b6', rot, fs); }); });
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" font-family="Inter,Arial,sans-serif"><rect width="${W}" height="${H}" fill="#fff"/>${g}</svg>`;
+}
+function cashBalance(e){ let d=0,c=0; cache.pre.forEach(l=>{ if(l.fecha<=e) d+=loanImporte(l); }); cache.pag.forEach(p=>{ if(p.fecha<=e){ if(+p.importe<0) d-=+p.importe; else c+=+p.importe; } }); return r2(d-c); }
+function svgPng(svg,title,legend,filename){
+  const m=svg.match(/viewBox="0 0 (\d+) (\d+)"/), W=+m[1], H=+m[2], hd=64;
+  const s2=svg.replace('width="100%"',`width="${W}" height="${H}"`), img=new Image();
+  img.onload=()=>{ const sc=2, cv=document.createElement('canvas'); cv.width=W*sc; cv.height=(H+hd)*sc; const x=cv.getContext('2d'); x.scale(sc,sc);
+    x.fillStyle='#fff'; x.fillRect(0,0,W,H+hd); x.fillStyle='#0f766e'; x.fillRect(0,0,W,5); x.fillStyle='#1f2937'; x.font='700 18px Inter,Arial,sans-serif'; x.fillText(title,16,32);
+    x.fillStyle='#6b7280'; x.font='12px Inter,Arial,sans-serif'; x.fillText(legend,16,52); x.drawImage(img,0,hd,W,H);
+    cv.toBlob(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=filename; document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); },'image/png'); };
+  img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(s2);
+}
+const chSt={freq:'mensual',from:'',to:'',showInt:false};
+const defFrom=(freq,to)=>{ let b=bucket(freq,to); const n={semanal:26,mensual:24,trimestral:12,anual:15}[freq]; for(let i=1;i<n;i++) b=prevBucket(freq,b); return b.start; };
+function renderCharts(v){
+  if(!chSt.to) chSt.to=today(); if(!chSt.from) chSt.from=defFrom(chSt.freq,chSt.to);
+  const chips=el('div',{class:'chips',style:'display:flex;gap:6px;flex-wrap:wrap;margin:8px 0'}), out=el('div');
+  Object.entries(FREQS).forEach(([k,t])=>{ const b=el('button',{class:k===chSt.freq?'p':'',text:t,style:'padding:6px 12px'}); b.onclick=()=>{chSt.freq=k;chSt.from=defFrom(k,chSt.to);v.replaceChildren();renderCharts(v);}; chips.append(b); });
+  const f1=el('input',{type:'date'}), f2=el('input',{type:'date'}); f1.value=chSt.from; f2.value=chSt.to;
+  const sw=el('input',{type:'checkbox',style:'width:auto;margin:0 8px 0 0'}); sw.checked=chSt.showInt;
+  f1.onchange=()=>{chSt.from=f1.value||chSt.from;draw();}; f2.onchange=()=>{chSt.to=f2.value||today();draw();}; sw.onchange=()=>{chSt.showInt=sw.checked;draw();};
+  v.append(el('div',{class:'card'},[el('b',{text:'Periodo'}),chips,el('label',{text:'Desde'},f1),el('label',{text:'Hasta'},f2),
+    el('label',{style:'display:flex;align-items:center;color:inherit'},[sw,el('span',{text:'Mostrar también la gráfica de interés pendiente'})]),
+    el('p',{class:'mut',id:'chm'})]),out);
+  function draw(){
+    out.replaceChildren(); const bl=bucketList(chSt.freq,chSt.from,chSt.to);
+    if(chSt.from>chSt.to||bl.length<1) return out.append(el('p',{class:'msg',text:'El rango de fechas no es válido.'}));
+    if(bl.length>=200) return out.append(el('p',{class:'msg',text:'Demasiados periodos: acorta el rango o usa una frecuencia mayor.'}));
+    const snaps=bl.map(b=>snapshot(capE(b))), fl=bl.map(flows), labels=bl.map(b=>b.label), last=snaps[snaps.length-1];
+    const tot=fl.reduce((a,f)=>({des:a.des+f.des,cob:a.cob+f.cob}),{des:0,cob:0});
+    $('#chm').textContent=`${bl.length} periodos · interés calculado con: ${METHODS[METHOD]}`;
+    const g=el('div',{class:'kpis'}); [['Capital en circulación',money(last.cap)],['Préstamos con saldo',String(last.n)],['Cobrado en el rango',money(tot.cob)],['Desembolsado en el rango',money(tot.des)]]
+      .forEach(([l,m])=>g.append(el('div',{class:'card kpi'},[el('span',{text:l}),el('b',{text:m,style:'font-size:17px'})]))); out.append(g);
+    const add=(title,sub,svg,leg,file)=>{ const holder=el('div'); holder.innerHTML=svg; const b=el('button',{class:'p',text:'Descargar PNG',style:'margin-top:6px'}); b.onclick=()=>svgPng(svg,title,leg,file);
+      out.append(el('div',{class:'card'},[el('b',{text:title}),el('div',{class:'mut',text:sub}),holder,b])); };
+    add('Capital en circulación al cierre de cada periodo','Saldo de capital de la cartera',
+      chartSvg({labels,series:[{name:'Capital',color:'#0f766e',values:snaps.map(s=>s.cap)}]}),
+      `${FREQS[chSt.freq]} · ${chSt.from} a ${chSt.to}`,`capital-${chSt.freq}-${chSt.to}.png`);
+    if(chSt.showInt) add('Interés pendiente al cierre de cada periodo','Según el método de interés elegido: '+METHODS[METHOD],
+      lineSvg({labels,lines:[{name:'Interés pendiente',color:'#7c3aed',values:snaps.map(s=>s.intr)}]}),
+      `${FREQS[chSt.freq]} · ${chSt.from} a ${chSt.to} · interés pendiente`,`interes-pendiente-${chSt.freq}-${chSt.to}.png`);
+    add('Desembolsado vs cobrado','Naranja: desembolsado (préstamos nuevos y desembolsos extra) · Verde: cobrado',
+      chartSvg({labels,series:[{name:'Desembolsado',color:'#f59e0b',values:fl.map(f=>f.des)},{name:'Cobrado',color:'#0f766e',values:fl.map(f=>f.cob)}]}),
+      `${FREQS[chSt.freq]} · ${chSt.from} a ${chSt.to} · naranja: desembolsado, verde: cobrado`,`desembolsado-cobrado-${chSt.freq}-${chSt.to}.png`);
+    const net=fl.map(f=>r2(f.cob-f.des)), acc=bl.map(b=>-cashBalance(capE(b)));
+    add('Balance del periodo: cobrado − desembolsado','Por periodo. Positivo = cobraste más de lo que prestaste; negativo = prestaste más de lo que cobraste.',
+      lineSvg({labels,lines:[{name:'Cobrado − desembolsado',color:'#0f766e',values:net}]}),
+      `${FREQS[chSt.freq]} · ${chSt.from} a ${chSt.to} · cobrado − desembolsado por periodo`,`balance-periodo-${chSt.freq}-${chSt.to}.png`);
+    add('Balance acumulado: cobrado − desembolsado','Acumulado desde el primer préstamo. Positivo = ya cobraste más de lo que has prestado en total (ganancia en efectivo).',
+      lineSvg({labels,lines:[{name:'Acumulado',color:'#7c3aed',values:acc}]}),
+      `${FREQS[chSt.freq]} · ${chSt.from} a ${chSt.to} · acumulado desde el inicio`,`balance-acumulado-${chSt.freq}-${chSt.to}.png`);
+    const first=(cache.pre.map(l=>l.fecha).sort()[0]||today()), yb=bucketList('anual',first,today()), yf=yb.map(flows);
+    add('Visión anual','Todos los años de la cartera',chartSvg({labels:yb.map(b=>b.label),series:[{name:'Desembolsado',color:'#f59e0b',values:yf.map(f=>f.des)},{name:'Cobrado',color:'#0f766e',values:yf.map(f=>f.cob)}]}),
+      'Anual · naranja: desembolsado, verde: cobrado','vision-anual.png');
+  }
+  draw();
+}
+const inSt={freq:'mensual',end:'',dorm:180};
+function renderInsights(v){
+  if(!inSt.end) inSt.end=today();
+  const sel=el('select',{},Object.entries(FREQS).map(([k,t])=>el('option',{value:k,text:t}))); sel.value=inSt.freq;
+  const de=el('input',{type:'date'}); de.value=inSt.end; const dd=el('input',{type:'number',min:'30',step:'30',value:String(inSt.dorm)});
+  const out=el('div'); const rg=()=>{ inSt.freq=sel.value; inSt.end=de.value||today(); inSt.dorm=Math.max(1,+dd.value||180); draw(); };
+  sel.onchange=de.onchange=dd.onchange=rg;
+  v.append(el('div',{class:'card'},[el('b',{text:'Insights'}),el('label',{text:'Frecuencia (periodo a analizar)'},sel),el('label',{text:'Periodo que contiene la fecha'},de),
+    el('label',{text:'Cartera dormida: días sin cobro'},dd),el('p',{class:'mut',text:'Cada periodo se compara contra el anterior de la misma frecuencia. Interés calculado con: '+METHODS[METHOD]+'.'})]),out);
+  function draw(){
+    out.replaceChildren(); const b=bucket(inSt.freq,inSt.end), pb=prevBucket(inSt.freq,b), e=capE(b), pe=pb.end;
+    const f=flows(b), pf=flows(pb), s=snapshot(e), ps=snapshot(pe), asof=e;
+    const pct=(a,c)=>c>0?((a-c)/c*100):null, pt=x=>x==null?'sin referencia':(x>=0?'+':'')+x.toFixed(0)+'%';
+    const items=[]; const add=(lvl,t,txt)=>items.push({lvl,t,txt});
+    const dc=pct(f.cob,pf.cob);
+    add(dc!=null&&dc<-25?'bad':dc!=null&&dc>=0?'ok':'mid','Cobranza del periodo',`Cobraste ${money(f.cob)} de ${f.clis} cliente${f.clis===1?'':'s'} `+(pf.cob>0?`(${pt(dc)} vs ${money(pf.cob)} del periodo anterior).`:'(el periodo anterior no tuvo cobros).'));
+    add(f.des===0?'mid':'ok','Colocación',f.des===0?`No hubo desembolsos en el periodo (antes: ${money(pf.des)}).`:`Desembolsaste ${money(f.des)} en ${f.newN} préstamo${f.newN===1?'':'s'} nuevo${f.newN===1?'':'s'} `+(pf.des>0?`(${pt(pct(f.des,pf.des))} vs ${money(pf.des)} del periodo anterior).`:'(el periodo anterior no tuvo desembolsos).'));
+    const net=r2(f.cob-f.des); add(net>=0?'ok':'mid','Flujo neto',`${net>=0?'Entró':'Salió'} ${money(Math.abs(net))} netos (cobrado − desembolsado).`+(net>=0?' La cartera se recupera más rápido de lo que se coloca.':' Colocaste más de lo que cobraste.'));
+    const dcap=s.cap-ps.cap; add('info','Capital en circulación',`${money(s.cap)} al ${asof}, ${dcap>=0?'+':'−'}${money(Math.abs(dcap))} vs el cierre anterior (${money(ps.cap)}). Préstamos con saldo: ${s.n} (antes ${ps.n}).`);
+    // dormant and concentration
+    let dormCap=0,dormN=0,tot=0; const byCli={};
+    cache.pre.forEach(l=>{ const c=calcLoan(l,asof); if(c.saldo<=1||c.cap<=0) return; tot+=c.cap; byCli[l.cliente]=(byCli[l.cliente]||0)+c.cap;
+      const pay=(pagIdx().get(l.id)||[]).filter(p=>+p.importe>0&&p.fecha<=asof).map(p=>p.fecha).sort().pop()||l.fecha, ref=pay>l.fecha?pay:l.fecha;
+      if(dayDiff(ref,asof)>inSt.dorm){ dormCap+=c.cap; dormN++; } });
+    const dp=tot>0?dormCap/tot*100:0; add(dp>30?'bad':dp>10?'mid':'ok','Cartera dormida',`${dormN} préstamos con saldo llevan más de ${inSt.dorm} días sin un cobro: ${money(dormCap)} de capital (${dp.toFixed(0)}% de ${money(tot)}).`);
+    const top=Object.entries(byCli).sort((a,c)=>c[1]-a[1]); if(top.length){ const cp=top[0][1]/tot*100, t5=top.slice(0,5).reduce((a,x)=>a+x[1],0)/tot*100;
+      add(cp>20?'mid':'ok','Concentración',`${top[0][0]} concentra ${money(top[0][1])} de capital (${cp.toFixed(0)}%). Los 5 mayores suman ${t5.toFixed(0)}% de la cartera.`); }
+    // settled loans in period
+    let paid=0; cache.pre.forEach(l=>{ if(l.fecha>pe) return; const a=calcLoan(l,pe), z=calcLoan(l,asof); if(a.cap>0.005&&z.cap<=0.005) paid++; });
+    add('ok','Préstamos que cubrieron su capital',paid?`${paid} préstamo${paid===1?'':'s'} pasó de tener capital pendiente a $0.00 en el periodo.`:'Ningún préstamo terminó de pagar su capital en el periodo.');
+    // best period of last 12
+    const hist=[]; let hb=b; for(let i=0;i<12;i++){ hist.push({b:hb,f:flows(hb)}); hb=prevBucket(inSt.freq,hb); } const best=hist.reduce((a,x)=>x.f.cob>a.f.cob?x:a,hist[0]);
+    add('info','Mejor cobranza (últimos 12 periodos)',`${best.b.label}: ${money(best.f.cob)}`+(best.b.label===b.label?' (es el periodo actual).':'.'));
+    add(s.intr>s.cap?'mid':'info','Interés pendiente vs capital',`Interés pendiente ${money(s.intr)} contra capital ${money(s.cap)} (${s.cap>0?(s.intr/s.cap*100).toFixed(0):0}%), con el método elegido.`+(s.intr>s.cap?' Cámbialo en la pestaña Intereses para comparar.':''));
+    out.append(el('div',{class:'card'},[el('b',{text:`Periodo ${b.label} (${b.start} a ${e})`}),el('div',{class:'mut',text:'Comparado contra '+pb.label}),
+      ...items.map(it=>el('div',{style:'display:flex;gap:10px;padding:10px 0;border-top:1px solid #f1f5f9'},[
+        el('div',{style:`width:12px;height:12px;border-radius:50%;margin-top:4px;flex:none;background:${{bad:'#dc2626',mid:'#f59e0b',ok:'#0f766e',info:'#2563eb'}[it.lvl]}`}),
+        el('div',{},[el('b',{text:it.t}),el('div',{text:it.txt})])]))]));
+    if(top.length){ const mxv=top[0][1]; out.append(el('div',{class:'card'},[el('b',{text:'Mayores saldos de capital por cliente'}),
+      ...top.slice(0,5).map(([n,x])=>el('div',{style:'display:grid;grid-template-columns:1fr 90px;gap:8px;margin:8px 0;font-size:13px'},[
+        el('div',{},[el('div',{text:n}),el('div',{style:`height:10px;border-radius:5px;background:#0f766e;width:${(x/mxv*100).toFixed(0)}%`})]),el('b',{text:money(x),style:'text-align:right'})]))])); }
+  }
+  draw();
+}
 // ---- Export CSV ----
 function toCsv(cols,rows){
   const q=x=>{ if(x==null) return ''; const t=String(x); return /[",\n\r;]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t; };
