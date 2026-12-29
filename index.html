@@ -53,8 +53,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 // ====== CONFIG: paste your values from Supabase > Project Settings > API ======
-const SUPABASE_URL = "https://zeetfnjbfkadpyoxpnqr.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_n8tzT3AwY1_El0Dv9ebVgQ_2r4H8siL";   // anon/public key ONLY, never the service_role key
+const SUPABASE_URL = "https://YOUR-PROJECT.supabase.co";
+const SUPABASE_ANON_KEY = "YOUR-ANON-PUBLIC-KEY";   // anon/public key ONLY, never the service_role key
 // ==============================================================================
 
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -401,7 +401,7 @@ function exportPlan(loan,p,o,asof){
     cols:planCols,rows:p.rows,boldLast:true,footer:planNote(p),filename:`plan-de-pagos-${loan.transaccion}-${asof}.png`});
 }
 
-let intSel={cli:null,loan:null}, intAsof=today(), planOpen=false, planSt={freq:'quincenal',custom:30,n:6,first:'',edited:false,pago:'',over:{}};
+let intSel={cli:null,loan:null}, intAsof=today(), planOpen=false, liqOpen=false, liqSt={rp:'10',rf:'20',floor:false,date:''}, planSt={freq:'quincenal',custom:30,n:6,first:'',edited:false,pago:'',over:{}};
 function renderInt(v){
   const dl=el('datalist',{id:'dl'}); cache.cli.forEach(c=>dl.append(el('option',{value:c.nombre})));
   cache.pre.forEach(p=>dl.append(el('option',{value:p.transaccion,label:p.cliente})));
@@ -434,10 +434,35 @@ function renderInt(v){
       const b1=el('button',{class:'p',text:'PNG estado de cuenta'}); b1.onclick=()=>exportPng(sel.l,sel.c,intAsof);
       const b2=el('button',{class:'p',text:'PNG últimos 2 movimientos'}); b2.onclick=()=>exportLast2(sel.l,sel.c,intAsof);
       const b3=el('button',{class:'p',text:planOpen?'Ocultar plan de pagos':'Plan de pagos…'}); b3.onclick=()=>{planOpen=!planOpen;draw();};
+      const b4=el('button',{class:'p',text:liqOpen?'Ocultar liquidación':'💰 Liquidar préstamo…'}); b4.onclick=()=>{liqOpen=!liqOpen;draw();};
       out.append(el('div',{class:'card'},[el('div',{style:'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px'},
-        [el('b',{text:`Detalle ${sel.l.transaccion} · TIA ${(sel.c.tia*100).toFixed(0)}%`}),el('div',{style:'display:flex;gap:6px;flex-wrap:wrap'},[b1,b2,b3])]),table(ledgerCols,sel.c.rows)]));
+        [el('b',{text:`Detalle ${sel.l.transaccion} · TIA ${(sel.c.tia*100).toFixed(0)}%`}),el('div',{style:'display:flex;gap:6px;flex-wrap:wrap'},[b1,b2,b3,b4])]),table(ledgerCols,sel.c.rows)]));
+      if(liqOpen) out.append(liqPanel(sel.l));
       if(planOpen) out.append(planPanel(sel.l));
     }
+  };
+  const liqPanel=(loan)=>{
+    const box=el('div',{class:'card'}), res=el('div');
+    const di=el('input',{type:'date',value:liqSt.date||intAsof}), rp=el('input',{type:'number',step:'0.01',min:'0',value:liqSt.rp}), rf=el('input',{type:'number',step:'0.01',min:'0',value:liqSt.rf});
+    const fl=el('select',{},[el('option',{value:'0',text:'Sin mínimo'}),el('option',{value:'1',text:'No bajar del capital pendiente'})]); fl.value=liqSt.floor?'1':'0';
+    const show=()=>{ res.replaceChildren(); const q=liqCalc(loan,liqSt.date||intAsof,parseFloat(liqSt.rp),parseFloat(liqSt.rf),liqSt.floor);
+      if(q.error) return res.append(el('p',{class:'msg',text:q.error}));
+      const cols=[{h:'Fecha',f:r=>r.fecha},{h:'Movimiento',f:r=>r.mov},{h:'Importe',n:1,f:r=>r.imp==null?'':money(r.imp)},{h:'Días a la liquidación',n:1,f:r=>r.dias==null?'':String(r.dias)},
+        {h:'Tasa',n:1,f:r=>r.tasa==null?'':(r.tasa*100).toFixed(2)+'%'},{h:'Factor',n:1,f:r=>r.fac==null?'':r.fac.toFixed(4)},{h:'Valor a la fecha de liquidación',n:1,f:r=>money(r.val),cls:r=>r.val<0?'ok':''}];
+      const k=(l,m,x,cls)=>el('div',{class:'card kpi'},[el('span',{text:l}),el('b',{text:m,class:cls||'',style:'font-size:18px'}),x?el('span',{text:x}):'']);
+      const dlb=el('button',{class:'p',text:'Descargar PNG de la cotización'}); dlb.onclick=()=>exportLiq(loan,q);
+      const cp=el('button',{text:'Copiar resumen'}); cp.onclick=async()=>{ try{ await navigator.clipboard.writeText(liqText(loan,q)); cp.textContent='✔ Copiado'; }catch(e){ cp.textContent='No se pudo copiar'; } setTimeout(()=>cp.textContent='Copiar resumen',1800); };
+      res.append(el('p',{},[el('b',{text:`Detalle por movimiento, valuado al ${q.date}`})]),
+        table(cols,q.rows.concat([{fecha:'',mov:'Meta: capital a la TIR objetivo',imp:null,dias:null,tasa:null,fac:null,val:q.meta},{fecha:'',mov:'Pagos recibidos a la tasa de descuento',imp:null,dias:null,tasa:null,fac:null,val:-q.pagosV}])),
+        el('p',{},[el('b',{text:'Monto para liquidar'}),el('br'),`${money(q.meta)} − ${money(q.pagosV)} = `,el('b',{text:money(q.calc)}),q.calc<0?' → como los pagos superan la meta, el monto es $0.':'',q.floorApplied?' → se aplica el mínimo (capital pendiente).':'']),
+        el('div',{class:'kpis'},[k('Monto para liquidar',money(q.monto),q.floorApplied?'mínimo: capital pendiente':'meta − pagos a valor futuro','ok'),k(`Meta: capital al ${(q.rf*100).toFixed(2)}% anual`,money(q.meta),`${money(q.des)} a ${q.D} días`),
+          k(`Pagos recibidos al ${(q.rp*100).toFixed(2)}% anual`,money(q.pagosV),`${money(q.cobrado)} nominales`),k('Saldo contractual',money(q.saldo),`capital ${money(q.cap)} + interés ${money(q.intr)}`),
+          k(q.cond>=0?'Condonación frente al saldo':'Excede al saldo contractual',money(Math.abs(q.cond)),q.saldo>0?`${(Math.abs(q.cond)/q.saldo*100).toFixed(1)}% del saldo`:'',q.cond>=0?'bad':''),
+          k('Resultado final si se liquida',q.mult==null?'n/d':`${q.mult.toFixed(2)}× · ROI ${(q.roi*100).toFixed(1)}%`,`cobrado ${money(q.total)} sobre ${money(q.des)}`)]),
+        el('div',{style:'display:flex;gap:6px;flex-wrap:wrap;margin-top:8px'},[dlb,cp]),
+        el('p',{class:'mut',text:`TIR simple (XIRR) de los flujos reales con esta liquidación: ${q.irr==null?'n/d':(q.irr*100).toFixed(1)+'%'}. Puede diferir de la TIR objetivo porque la meta supone que los pagos solo se reinvierten a la tasa de descuento. Días reales sobre 365. Es una cotización de referencia: no registra ningún pago.`})); };
+    di.onchange=()=>{ liqSt.date=di.value; show(); }; rp.oninput=()=>{ liqSt.rp=rp.value; show(); }; rf.oninput=()=>{ liqSt.rf=rf.value; show(); }; fl.onchange=()=>{ liqSt.floor=fl.value==='1'; show(); };
+    box.append(el('b',{text:'Liquidar préstamo'}),el('label',{text:'Fecha de liquidación'},di),el('label',{text:'TIR objetivo sobre el capital (anual, %)'},rf),el('label',{text:'Tasa de descuento de los pagos (anual, %)'},rp),el('label',{text:'Mínimo a cobrar'},fl),res); show(); return box;
   };
   const planPanel=(loan)=>{
     const box=el('div',{class:'card'}), res=el('div');
@@ -470,7 +495,7 @@ function renderInt(v){
   };
   inp.onchange=()=>{ const q=inp.value.trim(); const c=cache.cli.find(x=>x.nombre===q), l=cache.pre.find(x=>x.transaccion===q);
     if(c){intSel={cli:c.id,loan:null};} else if(l){intSel={cli:l.cliente_id,loan:l.id};} else return; draw(); };
-  dt.onchange=()=>{ intAsof=dt.value||today(); planSt.edited=false; planSt.over={}; draw(); };
+  dt.onchange=()=>{ intAsof=dt.value||today(); liqSt.date=''; planSt.edited=false; planSt.over={}; draw(); };
   draw();
 }
 function field(label,id,type='text',extra={}){ return el('label',{text:label},el('input',{id,type,...extra})); }
@@ -870,6 +895,28 @@ function renderPerf(v){
     'ROI con capital pendiente suma el capital que falta cobrar y resta el que ya existía al inicio del periodo. Es la medida más justa en periodos parciales.',
     'TIR anual = tasa efectiva anual que iguala los desembolsos y cobros con fecha (con el capital pendiente como valor final y el inicial como inversión). Compárala con la TIA contractual.',
     'En un periodo corto, un solo préstamo puede dar un ROI negativo o una TIR enorme por el calendario de cobros; mira el historial completo para evaluar un préstamo.'].map(t=>el('li',{text:t})))]));
+}
+// ---- Liquidación (valor presente de pagos y valor futuro del principal) ----
+function liqCalc(loan,date,rp,rf,floor){
+  if(!isFinite(rp)||!isFinite(rf)||rp<0||rf<0) return {error:'Escribe tasas válidas (0 o mayores).'};
+  if(!date||date<loan.fecha) return {error:'La fecha de liquidación debe ser igual o posterior a la fecha del préstamo ('+loan.fecha+').'};
+  rp/=100; rf/=100; const d0=loan.fecha, D=Math.max(0,dayDiff(d0,date)), fac=(r,d)=>Math.pow(1+r,Math.max(0,dayDiff(d,date))/365), principal=loanImporte(loan);
+  const rows=[{fecha:d0,mov:'Desembolso (capital)',imp:principal,dias:D,tasa:rf,fac:fac(rf,d0),val:principal*fac(rf,d0)}]; let cobrado=0, des=principal, meta=rows[0].val, pagosV=0; const fl=[[d0,-principal]];
+  (pagIdx().get(loan.id)||[]).slice().sort((a,b)=>a.fecha<b.fecha?-1:a.fecha>b.fecha?1:0).forEach(p=>{ if(p.fecha>date) return; const x=+p.importe, n=Math.max(0,dayDiff(p.fecha,date));
+    if(x<0){ const f=fac(rf,p.fecha), v=-x*f; des-=x; meta+=v; rows.push({fecha:p.fecha,mov:'Desembolso extra (capital)',imp:-x,dias:n,tasa:rf,fac:f,val:v}); fl.push([p.fecha,x]); }
+    else { const f=fac(rp,p.fecha), v=x*f; cobrado+=x; pagosV+=v; rows.push({fecha:p.fecha,mov:'Pago',imp:x,dias:n,tasa:rp,fac:f,val:-v}); fl.push([p.fecha,x]); } });
+  const calc=meta-pagosV, c=calcLoan(loan,date), minimo=floor?Math.max(0,c.cap):0, monto=Math.max(0,calc,minimo), total=cobrado+monto, flAll=fl.concat([[date,monto]]);
+  return {rows,meta,pagosV,calc,D,monto,floorApplied:floor&&minimo>Math.max(0,calc)+0.005,saldo:c.saldo,cap:c.cap,intr:c.intr,cond:c.saldo-monto,cobrado,total,des,mult:des>0?total/des:null,roi:des>0?(total-des)/des:null,irr:monto>0?xirr(flAll):null,rp,rf,date}; }
+function liqText(loan,q){ return `Liquidación del préstamo ${loan.transaccion} (${cliName(loan.cliente_id)}) al ${q.date}\nMonto para liquidar: ${money(q.monto)}\nSaldo contractual: ${money(q.saldo)} · Condonación: ${money(Math.max(0,q.cond))}\nMétodo: capital a valor futuro al ${(q.rf*100).toFixed(2)}% anual (${money(q.meta)}) menos pagos recibidos a valor futuro al ${(q.rp*100).toFixed(2)}% anual (${money(q.pagosV)}), con días reales.`; }
+function exportLiq(loan,q){
+  const rows=q.rows.map(r=>({...r,b:0})).concat([{fecha:'',mov:'Meta: capital al '+(q.rf*100).toFixed(2)+'%',imp:null,dias:null,tasa:null,fac:null,val:q.meta,b:1},{fecha:'',mov:'Pagos recibidos al '+(q.rp*100).toFixed(2)+'%',imp:null,dias:null,tasa:null,fac:null,val:-q.pagosV,b:1}]);
+  if(q.floorApplied) rows.push({fecha:'',mov:'Mínimo: capital pendiente',imp:null,dias:null,tasa:null,fac:null,val:q.monto,b:1});
+  rows.push({fecha:q.date,mov:'Monto para liquidar',imp:null,dias:null,tasa:null,fac:null,val:q.monto,b:1});
+  drawPng({title:'Cotización de liquidación',line1:`${cliName(loan.cliente_id)}  ·  Préstamo ${loan.transaccion}  ·  Fecha de liquidación ${q.date}`,
+    line2:`Capital a valor futuro al ${(q.rf*100).toFixed(2)}% anual · pagos recibidos a valor futuro al ${(q.rp*100).toFixed(2)}% anual`,
+    summary:`Monto para liquidar: ${money(q.monto)}`,summary2:`Saldo contractual ${money(q.saldo)}  ·  Condonación ${money(Math.max(0,q.cond))}`,
+    cols:[{h:'Fecha',w:110,f:r=>r.fecha},{h:'Movimiento',w:250,f:r=>r.mov},{h:'Importe',w:120,n:1,f:r=>r.imp==null?'':money(r.imp)},{h:'Días a la liquidación',w:150,n:1,f:r=>r.dias==null?'':String(r.dias)},{h:'Tasa',w:70,n:1,f:r=>r.tasa==null?'':(r.tasa*100).toFixed(0)+'%'},{h:'Factor',w:90,n:1,f:r=>r.fac==null?'':r.fac.toFixed(4)},{h:'Valor a la liquidación',w:170,n:1,f:r=>money(r.val),color:r=>r.val<0?'#0f766e':'#1c2430'}],
+    rows,rowBold:r=>r.b,footer:'Cotización de referencia. Días reales sobre 365. Cada flujo se lleva a la fecha de liquidación: el capital con la tasa objetivo y los pagos con la tasa de descuento.',filename:`liquidacion-${loan.transaccion}-${q.date}.png`});
 }
 // ---- Export CSV ----
 function toCsv(cols,rows){
